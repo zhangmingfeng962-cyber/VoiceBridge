@@ -3,8 +3,8 @@ import {ScreenShare} from './screen.js';
 const el=id=>document.getElementById(id);
 
 export class CameraView {
-  constructor({send,displaySession,displaySelecting,audioPressure}) {
-    Object.assign(this,{send,displaySession,displaySelecting,audioPressure});
+  constructor({send,displaySession,displaySelecting,audioPressure,memberSlot}) {
+    Object.assign(this,{send,displaySession,displaySelecting,audioPressure,memberSlot});
     this.remote=new Map();
     this.pending=new Map();
     el('cameraStart').onclick=()=>{
@@ -28,7 +28,7 @@ export class CameraView {
       onVideo:stream=>{
         this.preview=stream;
         const video=el('cameraPreview');
-        video.srcObject=stream;video.hidden=!stream;
+        video.srcObject=stream;video.hidden=!stream;this.mountTiles();
         if(stream){
           void video.play().catch(()=>{});
           void this.refreshDevices();
@@ -85,18 +85,24 @@ export class CameraView {
         this.send({type:'screen:focus',cameraOwner:state.owner,session:state.session,featured:true});
       }
     }
-    this.selectStreams();
+    this.mountTiles();this.selectStreams();
+  }
+  mountTiles(){
+    const preview=el('cameraPreview'),own=this.preview&&this.memberSlot(this.id);
+    const host=own||el('cameraDeviceWrap');
+    if(preview.parentElement!==host)host.prepend(preview);
+    for(const [id,item] of this.remote){const slot=this.memberSlot(id)||el('cameraGallery');if(item.tile.parentElement!==slot)slot.append(item.tile);}
   }
   addTile(owner){
     const tile=document.createElement('article'),name=document.createElement('strong'),video=document.createElement('video'),
       select=document.createElement('button'),full=document.createElement('button'),status=document.createElement('span'),stage=document.createElement('div');
     tile.className='cameraTile';name.className='cameraName';stage.className='cameraStage';
     video.autoplay=true;video.muted=true;video.playsInline=true;video.hidden=true;
-    select.type=full.type='button';select.className='mini';select.textContent='观看';
+    select.type=full.type='button';select.className='mini cameraChoose';select.textContent='观看';
     full.className='mini cameraFull';full.textContent='⛶';full.setAttribute('aria-label','全屏观看摄像头');full.hidden=true;
     status.className='small cameraTileStatus';
     const fullscreen=()=>{const request=document.fullscreenElement===stage?document.exitFullscreen():stage.requestFullscreen();void request.catch(()=>{});};
-    full.onclick=fullscreen;video.ondblclick=fullscreen;
+    full.onclick=fullscreen;video.onclick=fullscreen;
     select.onclick=()=>this.focus(owner);
     stage.append(video,full);tile.append(name,stage,status,select);el('cameraGallery').append(tile);
     const item={tile,name,select,status,video,full,engine:null,state:null};
@@ -162,7 +168,7 @@ export class CameraView {
     this.own?.close();this.own=null;this.hello=null;this.preview=null;this.pinned=null;
     for(const item of this.remote.values()){item.engine.close();item.tile.remove();}
     this.remote.clear();
-    el('cameraPreview').hidden=true;el('cameraPreview').srcObject=null;el('cameraStatus').textContent='';
+    el('cameraPreview').hidden=true;el('cameraPreview').srcObject=null;this.mountTiles();el('cameraStatus').textContent='';
     this.render();
   }
 }

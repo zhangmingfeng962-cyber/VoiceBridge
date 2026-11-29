@@ -13,23 +13,23 @@ public sealed class SignedWebSource(Uri root, string publicKey) : IUpdateSource
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(15) };
     private readonly Dictionary<string, string> hashes = new(StringComparer.Ordinal);
     public static string ReadPublicKey()
-    { using var resource = typeof(SignedWebSource).Assembly.GetManifestResourceStream("VoiceBridge.UpdatePublicKey") ?? throw new InvalidDataException("缺少更新验证公钥"); using var reader = new StreamReader(resource); return reader.ReadToEnd(); }
-    public static VelopackAssetFeed VerifyFeed(byte[] bytes, string signature, string key)
+    { using var resource = typeof(SignedWebSource).Assembly.GetManifestResourceStream(AppRelease.IsPreview?"VoiceBridge.PreviewUpdatePublicKey":"VoiceBridge.UpdatePublicKey") ?? throw new InvalidDataException("缺少更新验证公钥"); using var reader = new StreamReader(resource); return reader.ReadToEnd(); }
+    public static VelopackAssetFeed VerifyFeed(byte[] bytes, string signature, string key,string packageId="VoiceBridge.Desktop")
     {
         if (bytes.Length > 524288) throw new InvalidDataException("更新清单过大");
         using var verifier = ECDsa.Create(); verifier.ImportFromPem(key);
         if (!verifier.VerifyData(bytes, Convert.FromBase64String(signature.Trim()), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)) throw new CryptographicException("更新清单签名不匹配，保留当前版本");
         var feed = VelopackAssetFeed.FromJson(Encoding.UTF8.GetString(bytes));
         foreach (var asset in feed.Assets)
-            if (asset.PackageId != "VoiceBridge.Desktop" || string.IsNullOrEmpty(asset.FileName) || asset.FileName.Contains("..", StringComparison.Ordinal) || asset.FileName.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-' or '_')) || asset.Size <= 0 || asset.Size > 314572800 || asset.SHA256?.Length != 64 || !asset.SHA256.All(Uri.IsHexDigit)) throw new InvalidDataException("更新文件信息无效");
+            if (asset.PackageId != packageId || string.IsNullOrEmpty(asset.FileName) || asset.FileName.Contains("..", StringComparison.Ordinal) || asset.FileName.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-' or '_')) || asset.Size <= 0 || asset.Size > 314572800 || asset.SHA256?.Length != 64 || !asset.SHA256.All(Uri.IsHexDigit)) throw new InvalidDataException("更新文件信息无效");
         return feed;
     }
     public async Task<VelopackAssetFeed> GetReleaseFeed(IVelopackLogger logger, string? appId, string? channel, Guid? stagingId, VelopackAsset? latestLocalRelease)
     {
-        if (channel is not (null or "win-x64")) throw new InvalidDataException("更新频道无效");
-        byte[] bytes = await MetadataAsync("releases.win-x64.json", 524288);
-        string signature = Encoding.ASCII.GetString(await MetadataAsync("releases.win-x64.json.sig", 2048));
-        var feed = VerifyFeed(bytes, signature, publicKey); hashes.Clear(); foreach (var item in feed.Assets) hashes[item.FileName] = item.SHA256;
+        if (channel is not null && channel != AppRelease.UpdateChannel) throw new InvalidDataException("更新频道无效");
+        byte[] bytes = await MetadataAsync("releases."+AppRelease.UpdateChannel+".json", 524288);
+        string signature = Encoding.ASCII.GetString(await MetadataAsync("releases."+AppRelease.UpdateChannel+".json.sig", 2048));
+        var feed = VerifyFeed(bytes, signature, publicKey,AppRelease.PackageId); hashes.Clear(); foreach (var item in feed.Assets) hashes[item.FileName] = item.SHA256;
         return feed;
     }
     private async Task<byte[]> MetadataAsync(string name, int limit)

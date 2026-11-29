@@ -8,10 +8,9 @@ public sealed record LobbyRoom(string Id, string Name, string OwnerName, int Cou
 public sealed record RoomMember(string Id, string Name, bool Desktop, bool Connected, bool Microphone, bool Music, string Source, string? UserId=null, string? AvatarUrl=null, string? ShortId=null);
 public static class LobbyClient
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
     public static async Task<LobbyRoom[]> ListAsync(CancellationToken token = default)
     {
-        using var json = await Http.GetFromJsonAsync<JsonDocument>(RoomService.DefaultOrigin + "/api/lobby/rooms", token);
+        using var json = await ConnectionRoute.For(RoomService.DefaultOrigin).GetFromJsonAsync<JsonDocument>(RoomService.DefaultOrigin + "/api/lobby/rooms", token);
         return json?.RootElement.GetProperty("rooms").Deserialize<LobbyRoom[]>(RoomCipher.JsonOptions) ?? [];
     }
     public static async Task<RoomInvite> ResolveAsync(string id, CancellationToken token = default, string? origin = null)
@@ -20,18 +19,18 @@ public static class LobbyClient
         origin ??= RoomService.DefaultOrigin;
         using var request=new HttpRequestMessage(HttpMethod.Post,origin+"/api/lobby/rooms/"+id+"/join"){Content=new StringContent("{}")};
         if(origin==RoomService.DefaultOrigin&&AccountClient.Current.Bearer is {} bearer)request.Headers.Authorization=new("Bearer",bearer);
-        using var response=await Http.SendAsync(request,token);
+        using var response=await ConnectionRoute.For(origin).SendAsync(request,token);
         if ((int)response.StatusCode == 404) throw new InvalidOperationException("房间已关闭或不再公开");
         if ((int)response.StatusCode == 409) throw new InvalidOperationException("房间已满，请稍后重试");
         response.EnsureSuccessStatusCode(); using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token)); var root = json.RootElement;
         return new(origin, id, root.GetProperty("token").GetString()!, Convert.FromHexString(root.GetProperty("key").GetString()!), true);
     }
     public static string Normalize(string value)
-    { if (Uri.TryCreate(value,UriKind.Absolute,out var uri) && uri.Scheme=="voicebridge" && uri.Host=="invite") { string invitation=Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/')); var parsed=RoomInvite.Parse(invitation); if(parsed.Origin!=RoomService.DefaultOrigin)throw new ArgumentException("软件加入链接的服务器无效");return parsed.Link; } return value; }
+    { if (Uri.TryCreate(value,UriKind.Absolute,out var uri) && uri.Scheme==AppRelease.Scheme && uri.Host=="invite"&&uri.UserInfo.Length==0&&uri.Port==-1&&uri.Query.Length==0&&uri.Fragment.Length==0) { string invitation=Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/')); var parsed=RoomInvite.Parse(invitation); if(parsed.Origin!=RoomService.DefaultOrigin)throw new ArgumentException("软件加入链接的服务器无效");return parsed.Link; } return value; }
     public static string? PublicId(string value)
     {
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri)) return null;
-        if (uri.Scheme == "voicebridge" && uri.Host == "join" && RoomCipher.IsHex(uri.AbsolutePath.Trim('/'), 32) && uri.Query.Length == 0 && uri.Fragment.Length == 0) return uri.AbsolutePath.Trim('/');
+        if (uri.Scheme == AppRelease.Scheme && uri.Host == "join" && uri.UserInfo.Length==0 && uri.Port==-1 && RoomCipher.IsHex(uri.AbsolutePath.Trim('/'), 32) && uri.Query.Length == 0 && uri.Fragment.Length == 0) return uri.AbsolutePath.Trim('/');
         if (uri.GetLeftPart(UriPartial.Authority) != RoomService.DefaultOrigin || uri.Query.Length != 0 || uri.Fragment.Length != 0) return null;
         var path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         return path.Length == 2 && path[0] == "rooms" && RoomCipher.IsHex(path[1], 32) ? path[1] : null;

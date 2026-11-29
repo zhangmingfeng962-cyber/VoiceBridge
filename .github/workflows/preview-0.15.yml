@@ -1,0 +1,66 @@
+name: Build VoiceBridge 0.15 preview
+on:
+  push:
+    branches: [voicebridge-0.15-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.3'
+      - run: npm ci --ignore-scripts && npm test
+        working-directory: relay
+  package-preview:
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 22
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.3'
+      - name: Verify and build the isolated Windows Beta
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          Push-Location relay
+          npm ci --ignore-scripts
+          Pop-Location
+          dotnet test VoiceBridge.sln -c Release --nologo
+          dotnet run --project tests/VoiceBridge.LayoutHarness -c Release -- artifacts/native-layout
+          & scripts/Build-Installer.ps1
+          & scripts/Package-Preview.ps1 -OutputDirectory artifacts/source
+          node scripts/Build-OfflineRelay.mjs artifacts/offline-relay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoiceBridge-0.15.0-beta.1
+          compression-level: 3
+          retention-days: 10
+          path: |
+            artifacts/installer/*Setup.exe
+            artifacts/installer/*full.nupkg
+            artifacts/installer/releases.win-x64-preview.json
+            artifacts/installer/build-manifest.json
+            artifacts/native-layout/layout-report.json
+            artifacts/source/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoiceBridge-0.15.0-reviewed-payload
+          retention-days: 14
+          path: artifacts/shared-app/
+      - name: Stage verified Beta files for the independent HTTPS host
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/Stage-Preview.py

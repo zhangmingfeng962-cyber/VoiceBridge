@@ -14,24 +14,30 @@ const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Permissions-Policy':'microphone=(self), camera=(), display-capture=(self)','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob: mediastream:; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
 const json=(res,status,data)=>{res.writeHead(status,{...headers,'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
 const clean=(value,max)=>typeof value==='string'?value.replace(/[\p{C}]/gu,'').trim().slice(0,max):'';
-export async function startServer({port=Number(process.env.PORT||3000),host='0.0.0.0',origin=process.env.PUBLIC_ORIGIN||process.env.RENDER_EXTERNAL_URL,publishKeyHash=process.env.PUBLISH_KEY_HASH,publicRooms=process.env.PUBLIC_ROOM_CREATION==='1',screenConfig=screenConfiguration(),now=Date.now,idleMs=1800000,resumeMs=90000,metricsFile=process.env.DOWNLOAD_METRICS_FILE,authRequired=true,authOptions={}}={}){
+export async function startServer({port=Number(process.env.PORT||3000),host='0.0.0.0',origin=process.env.PUBLIC_ORIGIN||process.env.RENDER_EXTERNAL_URL,publishKeyHash=process.env.PUBLISH_KEY_HASH,publicRooms=process.env.PUBLIC_ROOM_CREATION==='1',screenConfig=screenConfiguration(),now=Date.now,idleMs=1800000,resumeMs=90000,metricsFile=process.env.DOWNLOAD_METRICS_FILE,authRequired=true,authOptions={},channel=process.env.VOICEBRIDGE_CHANNEL||'stable'}={}){
+  if(!['stable','preview'].includes(channel))throw Error('Invalid release channel');
+  if(channel==='preview'&&(!valid(authOptions.previewInviteHash||process.env.PREVIEW_INVITE_HASH,64)||!authRequired||
+    !origin||new URL(origin).hostname!=='preview.voicebridge-room.cn'&&!['localhost','127.0.0.1'].includes(new URL(origin).hostname)))
+    throw Error('Preview requires its own origin, account service and registration invite');
+  const preview=channel==='preview',roomLimit=preview?1:4;
+  const version=preview?'0.15.0-beta.1':'0.15.0',scheme=preview?'voicebridge-preview':'voicebridge';
   if(!valid(publishKeyHash,64))throw new Error('Configure PUBLISH_KEY_HASH. Never publish the sender key.');
-  const rooms=new Map(),peers=new Map(),creationAttempts=new Map(),tickets=new Map(),joinAttempts=new Map();let stopped=false,audioBytes=0,lastMetric=Date.now();
+  const rooms=new Map(),peers=new Map(),creationAttempts=new Map(),tickets=new Map(),joinAttempts=new Map(),transfers=new Map();let stopped=false,audioBytes=0,lastMetric=Date.now();
   const assets=new Map();for(const name of await readdir(new URL('./web/',import.meta.url)))if(/^[a-z0-9.-]+\.(html|js|css|ico|svg|png|webmanifest)$/.test(name))assets.set('/'+name,await readFile(new URL('./web/'+name,import.meta.url)));
   const send=(socket,value,binary=false)=>{if(socket?.readyState!==WebSocket.OPEN)return;socket.outbound??=new Outbound(socket,now);socket.outbound.push(value,binary);};
   const screens=new ScreenRooms(send,screenConfig);
   const roster=room=>({type:'members',members:[...peers.values()].filter(p=>p.room===room).map(p=>({id:p.id,name:p.name,userId:p.userId,avatarUrl:p.avatarUrl||null,shortId:p.userId?.slice(0,6),desktop:p.role==='desktop',connected:p.socket?.readyState===WebSocket.OPEN,microphone:p.microphone,music:p.music,source:p.music?p.source:''}))});
   const describe=room=>({id:room.id,name:room.name,public:room.public,ownerId:room.host,ownerName:peers.get(room.host)?.name||'',count:[...peers.values()].filter(p=>p.room===room.id&&p.socket?.readyState===WebSocket.OPEN).length,capacity:8});
-  const announce=id=>{const data=roster(id),room=rooms.get(id);for(const p of peers.values())if(p.room===id){send(p.socket,data);if(room)send(p.socket,{type:'room',...describe(room)});if(p.controller){send(p.controller,data);if(room)send(p.controller,{type:'room',...describe(room)});}}screens.notify(id);};
-  const removeRoom=id=>{rooms.delete(id);screens.dropRoom(id);for(const p of [...peers.values()])if(p.room===id){p.controller?.close(4004,'Room closed');p.socket.close(4004,'Room closed');peers.delete(p.id);}};
+  const announce=id=>{const data=roster(id),room=rooms.get(id);for(const p of peers.values())if(p.room===id){send(p.socket,data);if(room)send(p.socket,{type:'room',...describe(room)});for(const view of [p.controller,p.media])if(view){send(view,data);if(room)send(view,{type:'room',...describe(room)});}}screens.notify(id);};
+  const removeRoom=id=>{rooms.delete(id);screens.dropRoom(id);for(const p of [...peers.values()])if(p.room===id){p.controller?.close(4004,'Room closed');p.media?.close(4004,'Room closed');p.socket.close(4004,'Room closed');peers.delete(p.id);}};
   const roomOccupied=id=>[...peers.values()].some(p=>p.room===id&&(p.socket?.readyState===WebSocket.OPEN||p.controller?.readyState===WebSocket.OPEN));
   const liveRoom=id=>{const room=rooms.get(id);if(!room)return null;
     if(roomOccupied(id)){room.started=true;room.emptySince=null;}
     else if(room.started&&room.emptySince===null)room.emptySince=now();
     if(!room.started&&room.expires<now()||room.started&&room.emptySince!==null&&now()-room.emptySince>=idleMs){removeRoom(id);return null;}return room;
   };
-  const dropPeer=(peer,code=1000)=>{if(peers.get(peer.id)!==peer)return;peers.delete(peer.id);screens.detach(peer.id);peer.controller?.close(4004,'Desktop left');peer.socket?.close(code,code===4011?'Removed by owner':'Left room');const room=rooms.get(peer.room);if(room?.host===peer.id){room.host=[...peers.values()].find(p=>p.room===peer.room&&p.socket?.readyState===WebSocket.OPEN)?.id||null;room.ownerAccountId=peers.get(room.host)?.userId||null;}liveRoom(peer.room);announce(peer.room);};
-  const auth=authRequired?await createAuth({...authOptions,authorizeAttachment:(identity,body)=>{const member=peers.get(body.memberId);return member?.room===body.roomId&&member?.userId===identity.userId&&member.role==='desktop';},onChange:result=>{
+  const dropPeer=(peer,code=1000)=>{if(peers.get(peer.id)!==peer)return;peers.delete(peer.id);screens.detach(peer.id);peer.controller?.close(4004,'Desktop left');peer.media?.close(4004,'Desktop left');peer.socket?.close(code,code===4011?'Removed by owner':'Left room');const room=rooms.get(peer.room);if(room?.host===peer.id){room.host=[...peers.values()].find(p=>p.room===peer.room&&p.socket?.readyState===WebSocket.OPEN)?.id||null;room.ownerAccountId=peers.get(room.host)?.userId||null;}liveRoom(peer.room);announce(peer.room);};
+  const auth=authRequired?await createAuth({...authOptions,previewInviteHash:preview?(authOptions.previewInviteHash||process.env.PREVIEW_INVITE_HASH):null,authorizeAttachment:(identity,body)=>{const member=peers.get(body.memberId);return member?.room===body.roomId&&member?.userId===identity.userId&&member.role==='desktop';},onChange:result=>{
     const affected=new Set();for(const peer of [...peers.values()]){
       if(result.sessionHash&&peer.sessionHash===result.sessionHash||result.revokedUserId===peer.userId&&peer.sessionHash!==result.keepSessionHash){dropPeer(peer,4003);continue;}
       if(result.user?.id===peer.userId){peer.name=result.user.nickname;peer.avatarUrl=result.user.avatarUrl;affected.add(peer.room);}
@@ -44,10 +50,38 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
       if(req.headers.origin&&req.headers.origin!==url.origin){json(res,403,{error:'Origin rejected'});return;}
       if(auth&&await auth.route(req,res,url,json))return;
       const identity=auth&&url.pathname.startsWith('/api/')?await auth.authenticate(req):null;
-      if(auth&&req.method!=='GET'&&(url.pathname.startsWith('/api/rooms')||url.pathname.startsWith('/api/lobby/'))&&!identity){json(res,401,{error:'请登录 VoiceBridge 0.13.0 后加入房间',code:'login_required'});return;}
+      if(auth&&req.method!=='GET'&&(url.pathname.startsWith('/api/rooms')||url.pathname.startsWith('/api/lobby/'))&&!identity){json(res,401,{error:'请登录 VoiceBridge 后加入房间',code:'login_required'});return;}
       if(req.method==='GET'&&url.pathname==='/api/lobby/rooms'){for(const id of [...rooms.keys()])liveRoom(id);json(res,200,{rooms:[...rooms.values()].filter(r=>r.public&&roomOccupied(r.id)).map(describe)});return;}
       const roomStatus=url.pathname.match(/^\/api\/rooms\/([a-f0-9]{32})\/status$/);
       if(req.method==='GET'&&roomStatus){if(auth&&!identity){json(res,401,{error:'请先登录'});return;}const exists=!!liveRoom(roomStatus[1]);json(res,exists?200:404,{exists});return;}
+      const handoff=url.pathname.match(/^\/api\/rooms\/([a-f0-9]{32})\/desktop-transfer(?:\/(status))?$/);
+      if(req.method==='POST'&&handoff){
+        if(!auth||!identity||identity.scope==='controller'){json(res,403,{error:'仅已登录的房间成员可使用桌面接管'});return;}
+        const room=liveRoom(handoff[1]);
+        if(!room||room.banned.has(identity.userId)){json(res,404,{error:'房间已关闭或无权加入'});return;}
+        const body=JSON.parse(await readBody(req)||'{}');
+        if(handoff[2]){
+          const entry=valid(body.ticket,64)?transfers.get(hash(body.ticket)):null;
+          if(!entry||entry.until<now()||entry.room!==room.id||entry.browserSession!==identity.sessionHash){json(res,410,{error:'打开软件的凭据已过期，请重新点击'});return;}
+          const peer=peers.get(entry.member);
+          if(entry.committed&&peer?.role==='desktop'&&peer.userId===entry.userId&&peer.controlToken===entry.controlToken){
+            json(res,200,{ready:true,memberId:peer.id,controlToken:peer.controlToken});return;
+          }
+          if(!peer||peer.role!=='browser'||peer.socket!==entry.browserSocket){json(res,409,{error:'网页连接已变化，请重新打开软件'});return;}
+          json(res,200,{ready:false});return;
+        }
+        const peer=peers.get(body.memberId);
+        if(!peer||peer.room!==room.id||peer.role!=='browser'||peer.userId!==identity.userId||
+          peer.sessionHash!==identity.sessionHash||peer.socket?.readyState!==WebSocket.OPEN||
+          !valid(body.resumeToken,64)||!equal(hash(body.resumeToken),peer.resumeHash)){
+          json(res,403,{error:'请先在当前网页加入该房间'});return;
+        }
+        for(const [key,value] of transfers)if(value.until<now()||value.member===peer.id&&!value.committed)transfers.delete(key);
+        if(transfers.size>=128){json(res,429,{error:'操作较频繁，请稍后重试'});return;}
+        const ticket=hex(32);
+        transfers.set(hash(ticket),{member:peer.id,room:peer.room,userId:identity.userId,browserSession:identity.sessionHash,browserSocket:peer.socket,until:now()+300000});
+        json(res,200,{ticket,expiresIn:300});return;
+      }
       const publicJoin=url.pathname.match(/^\/api\/lobby\/rooms\/([a-f0-9]{32})\/join$/);
       if(req.method==='POST'&&publicJoin){
         const address=req.socket.remoteAddress||'',previous=joinAttempts.get(address)||{until:now()+60000,count:0};
@@ -56,8 +90,9 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
         if([...peers.values()].filter(p=>p.room===room.id).length>=8){json(res,409,{error:'Room full'});return;}
         if(tickets.size>=512){json(res,429,{error:'Please retry shortly'});return;}const token=hex(32);tickets.set(hash(token),{room:room.id,userId:identity?.userId,until:now()+30000});json(res,200,{id:room.id,name:room.name,token,key:room.publicKey,origin:url.origin});return;
       }
-      if(req.method==='GET'&&url.pathname==='/health'){json(res,200,{service:'VoiceBridge encrypted music relay',protocol:3,version:3,release:'0.14.0',cameraShare:true,authRequired,passwordLogin:true,publicRooms,rename:true,nativeControls:true,lobby:true,resume:true,resumeMs,idleRoomMs:idleMs,roomTimeLimit:null,ready:true,voiceRooms:true,screenShare:1,screenRelay:!!screenConfig.turn.length,codec:'opus',sampleRate:48000,musicBitrate:256000,frameMs:20});return;}
-      if(req.method==='GET'&&(['/','/login','/account'].includes(url.pathname)||/^\/rooms?\/[a-f0-9]{32}$/.test(url.pathname))){res.writeHead(200,{...headers,...(/^\/rooms?\//.test(url.pathname)?{'Permissions-Policy':'microphone=(self), camera=(self), display-capture=(self)'}:{}),'Content-Type':'text/html; charset=utf-8'});res.end(assets.get(url.pathname==='/'?'/home.html':url.pathname==='/login'?'/login.html':url.pathname==='/account'?'/account.html':'/room.html'));return;}
+      if(req.method==='GET'&&url.pathname==='/health'){json(res,200,{service:'VoiceBridge encrypted music relay',protocol:3,version:3,release:version,channel,roomLimit,desktopTransfer:true,cameraShare:true,authRequired,passwordLogin:true,publicRooms,rename:true,nativeControls:true,lobby:true,resume:true,resumeMs,idleRoomMs:idleMs,roomTimeLimit:null,ready:true,voiceRooms:true,screenShare:1,screenRelay:!!screenConfig.turn.length,codec:'opus',sampleRate:48000,musicBitrate:256000,frameMs:20});return;}
+      if(req.method==='GET'&&(['/','/lobby','/login','/account'].includes(url.pathname)||/^\/rooms?\/[a-f0-9]{32}$/.test(url.pathname))){res.writeHead(200,{...headers,...(/^\/rooms?\//.test(url.pathname)?{'Permissions-Policy':'microphone=(self), camera=(self), display-capture=(self)'}:{}),'Content-Type':'text/html; charset=utf-8'});const page=url.pathname==='/'?'/home.html':url.pathname==='/lobby'?'/lobby.html':url.pathname==='/login'?'/login.html':url.pathname==='/account'?'/account.html':'/room.html';
+        res.end(assets.get(page).toString().replace('<html lang="zh-CN">','<html lang="zh-CN" data-channel="'+channel+'" data-scheme="'+scheme+'" data-version="'+version+'">'));return;}
       if(req.method==='GET'&&assets.has(url.pathname)&&!url.pathname.endsWith('.html')){const extension=url.pathname.split('.').pop(),types={ico:'image/x-icon',png:'image/png',svg:'image/svg+xml',webmanifest:'application/manifest+json',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8'};res.writeHead(200,{...headers,'Content-Type':types[extension]||'application/octet-stream'});res.end(assets.get(url.pathname));return;}
       if(req.method==='POST'&&url.pathname==='/api/rooms'){
         const token=(req.headers.authorization||'').replace(/^Bearer /,''),authorized=valid(token,64)&&equal(hash(token),publishKeyHash);
@@ -66,7 +101,7 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
           const address=req.socket.remoteAddress||'unknown',now=Date.now();for(const [key,value] of creationAttempts)if(value.until<=now)creationAttempts.delete(key);
           const attempt=creationAttempts.get(address)||{count:0,until:now+60000};if(attempt.count>=4||creationAttempts.size>1024){res.setHeader('Retry-After','60');json(res,429,{error:'Please wait before creating another room'});return;}attempt.count++;creationAttempts.set(address,attempt);
         }
-        const body=JSON.parse(await readBody(req)||'{}');for(const id of [...rooms.keys()])liveRoom(id);if(rooms.size>=4){json(res,429,{error:'Too many active rooms'});return;}
+        const body=JSON.parse(await readBody(req)||'{}');for(const id of [...rooms.keys()])liveRoom(id);if(rooms.size>=roomLimit){json(res,429,{error:'Too many active rooms'});return;}
         if(body.public===true&&!valid(body.publicKey,64)){json(res,400,{error:'Public room key required'});return;}
         const id=hex(16),writeToken=hex(32),listenToken=hex(32);rooms.set(id,{id,name:clean(body.name,32)||'音乐房间',public:body.public===true,publicKey:body.public===true?body.publicKey:null,writeHash:hash(writeToken),listenHash:hash(listenToken),created:now(),expires:now()+(authorized?120000:30000),started:false,emptySince:null,host:null,ownerAccountId:identity?.userId,banned:new Set()});json(res,201,{id,writeToken,listenToken,protocol:3});return;
       }
@@ -92,11 +127,12 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
     }catch{socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');}
   });
   wss.on('connection',(socket,roomId)=>{
-    let peer=null,controllerOf=null,connectionId=null,joined=false,lastSeen=now(),frames=[0,0],controls=0,start=Date.now(),lastControl=-1;
+    let peer=null,controllerOf=null,mediaOf=null,connectionId=null,joined=false,lastSeen=now(),frames=[0,0],controls=0,start=Date.now(),lastControl=-1;
     const deadline=setTimeout(()=>socket.close(4003,'Join required'),10000);deadline.unref();socket.on('error',()=>{});socket.on('pong',()=>{lastSeen=now();});
     socket.on('close',(code)=>{
       clearTimeout(deadline);
       if(controllerOf)screens.detach(controllerOf.id,socket);
+      if(mediaOf?.media===socket){mediaOf.media=null;screens.detach(mediaOf.id,socket);announce(roomId);}
       if(controllerOf&&controllerOf.controller===socket){controllerOf.controller=null;if(!controllerOf.nativeControls)controllerOf.microphone=false;send(controllerOf.socket,{type:'controllerDetached'});announce(roomId);}
       if(peer&&peer.socket===socket&&peers.get(peer.id)===peer){
         if(!peer.resumeHash||socket.explicitLeave||code===4003){dropPeer(peer);return;}
@@ -112,13 +148,38 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
         if(!joined){
           if(binary)throw new Error('Join required');const input=JSON.parse(data.toString()),room=liveRoom(roomId);if(!room||input.type!=='join'||!([3,4].includes(input.version))||auth&&input.version!==4)throw new Error('Upgrade required');
           socket.videoVersion=input.videoVersion===2?2:1;
+          if(input.role==='media'){
+            const target=peers.get(input.memberId),id=socket.identity;
+            if(auth&&(target?.userId!==id?.userId||id.scope==='controller'&&(id.roomId!==roomId||id.memberId!==input.memberId)))throw Error('Media identity invalid');
+            if(!target||target.room!==roomId||target.role!=='desktop'||!valid(input.controlToken,64)||!equal(input.controlToken,target.controlToken))throw Error('Media capability invalid');
+            target.media?.close(4001,'Replaced by another media view');mediaOf=target;target.media=socket;
+            joined=true;clearTimeout(deadline);send(socket,{type:'welcome',role:'media',id:target.id});
+            screens.attach(target,socket);announce(roomId);return;
+          }
           if(input.role==='controller'){
             const target=peers.get(input.memberId);if(auth&&(target?.userId!==socket.identity?.userId||socket.identity.scope==='controller'&&(socket.identity.roomId!==roomId||socket.identity.memberId!==input.memberId)))throw Error('Controller identity invalid');if(!target||target.room!==roomId||target.role!=='desktop'||!valid(input.controlToken,64)||!equal(input.controlToken,target.controlToken))throw new Error('Control capability invalid');
             target.controller?.close(4001,'Replaced by another control page');controllerOf=target;target.controller=socket;connectionId=hex(16);target.connectionId=connectionId;target.lastState=-1;target.pendingControl=null;if(target.hadController&&!target.nativeControls)target.microphone=false;target.hadController=true;
-            joined=true;clearTimeout(deadline);send(socket,{type:'welcome',role:'controller',id:target.id,connectionId});screens.attach(target,socket);send(target.socket,{type:'controllerAttached',connectionId});send(socket,roster(roomId));announce(roomId);return;
+            joined=true;clearTimeout(deadline);send(socket,{type:'welcome',role:'controller',id:target.id,connectionId});if(input.controlOnly!==true&&!target.media)screens.attach(target,socket);send(target.socket,{type:'controllerAttached',connectionId});send(socket,roster(roomId));announce(roomId);return;
           }
           if(auth&&(socket.identity.scope==='controller'||room.banned.has(socket.identity.userId))){socket.close(4011,'Not admitted');return;}
           if(!['desktop','browser'].includes(input.role))throw new Error('Invalid role');
+          if(input.role==='desktop'&&input.transfer!==undefined){
+            const entry=valid(input.transfer,64)?transfers.get(hash(input.transfer)):null;
+            const previous=entry&&peers.get(entry.member);
+            if(!auth||!entry||entry.committed||entry.until<now()||entry.room!==roomId||
+              entry.userId!==socket.identity.userId||previous?.role!=='browser'||previous.socket!==entry.browserSocket||
+              previous.socket.readyState!==WebSocket.OPEN){
+              socket.close(4013,'Desktop transfer expired or invalid');return;
+            }
+            const microphone=previous.microphone,oldSocket=previous.socket,resumeToken=hex(32),controlToken=hex(32);
+            screens.detach(previous.id,oldSocket);
+            peer=previous;Object.assign(peer,{role:'desktop',socket,sessionHash:socket.identity.sessionHash,nativeControls:true,
+              disconnectedAt:null,resumeHash:hash(resumeToken),controlToken,microphone:false,music:false,source:''});
+            entry.committed=true;entry.controlToken=controlToken;entry.until=now()+60000;
+            joined=true;clearTimeout(deadline);room.emptySince=null;
+            send(socket,{type:'welcome',role:'desktop',id:peer.id,resumeToken,resumeMs,controlToken,transferred:true,microphone,lastSequences:peer.lastSequences});
+            oldSocket.close(4014,'Desktop took over the seat');announce(roomId);return;
+          }
           if(input.resume){
             const previous=peers.get(input.resume.memberId);
             if(!previous||auth&&previous.userId!==socket.identity.userId||previous.room!==roomId||previous.role!==input.role||!valid(input.resume.token,64)||!equal(hash(input.resume.token),previous.resumeHash)||previous.disconnectedAt!==null&&now()-previous.disconnectedAt>resumeMs){socket.close(4010,'Resume expired');return;}
@@ -136,6 +197,7 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
           peer={id:hex(16),name:socket.identity?.user.nickname||clean(input.name,20)||'朋友',userId:socket.identity?.userId,avatarUrl:socket.identity?.user.avatarUrl,sessionHash:socket.identity?.sessionHash,room:roomId,role:input.role,nativeControls:input.role==='desktop'&&input.nativeControls===true,socket,controller:null,controlToken:input.role==='desktop'?hex(32):null,connectionId:null,lastState:-1,hadController:false,microphone:false,music:false,source:'',lastSequences:[-1,-1],resumeHash:resumeToken?hash(resumeToken):null,disconnectedAt:null,pendingControl:null};
           peers.set(peer.id,peer);if(owner)room.host=peer.id;room.started=true;room.emptySince=null;joined=true;clearTimeout(deadline);send(socket,{type:'welcome',role:peer.role,id:peer.id,resumeToken,resumeMs,...(peer.controlToken?{controlToken:peer.controlToken}:{})});if(peer.role==='browser')screens.attach(peer,socket);announce(roomId);return;
         }
+        if(peer&&peer.socket!==socket||controllerOf&&controllerOf.controller!==socket||mediaOf&&mediaOf.media!==socket)return;
         if(!liveRoom(roomId)){socket.close(4004,'Room closed');return;}
         if(binary){
           if(!peer||data.length<38||data.length>1312||data.subarray(0,4).toString()!=='VBA2'||data[4]>1)throw new Error('Audio frame invalid');
@@ -146,7 +208,8 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
         const message=JSON.parse(data.toString());
         if(message.type==='ping'){if(++controls>60)return;send(socket,{type:'pong',at:Number.isFinite(message.at)?message.at:null,sequences:peer?.lastSequences});return;}
         if(message.type==='leave'&&peer){socket.explicitLeave=true;dropPeer(peer);return;}
-        if(typeof message.type==='string'&&message.type.startsWith('screen:')){screens.handle(controllerOf||peer,socket,message);return;}
+        if(typeof message.type==='string'&&message.type.startsWith('screen:')){screens.handle(mediaOf||controllerOf||peer,socket,message);return;}
+        if(mediaOf)return;
         if(peer&&message.type==='flags'&&typeof message.microphone==='boolean'&&typeof message.music==='boolean'){
           const source=message.music?clean(message.source,60):'';
           if(peer.microphone===message.microphone&&peer.music===message.music&&peer.source===source)return;
@@ -182,6 +245,7 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
     socket.roomHeartbeat=()=>{if(now()-lastSeen>=45000){socket.terminate();return;}if(socket.readyState===WebSocket.OPEN)socket.ping();};
   });
   const maintenance=({heartbeat=true}={})=>{
+    for(const [key,entry] of transfers)if(entry.until<now())transfers.delete(key);
     for(const [key,ticket] of tickets)if(ticket.until<now())tickets.delete(key);
     for(const [key,attempt] of joinAttempts)if(attempt.until<now())joinAttempts.delete(key);
     for(const peer of [...peers.values()])if(peer.disconnectedAt!==null&&now()-peer.disconnectedAt>=resumeMs)dropPeer(peer);
@@ -194,6 +258,6 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
   const metrics=setInterval(async()=>{if(!metricsFile||metricsBusy)return;metricsBusy=true;try{const elapsed=Math.max(1,Date.now()-lastMetric),bitsPerSecond=audioBytes*8000/elapsed;audioBytes=0;lastMetric=Date.now();await mkdir(path.dirname(metricsFile),{recursive:true});const temporary=metricsFile+'.'+process.pid+'.tmp';await writeFile(temporary,JSON.stringify({at:Date.now(),audioBits:Math.ceil(bitsPerSecond*1.25),screenBits:screens.shares.size?screenConfig.budget:0,active:peers.size>0}),{mode:0o640});await rename(temporary,metricsFile);}catch{}finally{metricsBusy=false;}},1000);metrics.unref();
   server.headersTimeout=10000;server.requestTimeout=15000;server.maxConnections=128;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,resolve);});
-  return {server,rooms,peers,screens,maintenance,url:`http://127.0.0.1:${server.address().port}`,stop:async()=>{stopped=true;clearInterval(cleanup);clearInterval(flush);clearInterval(metrics);for(const socket of wss.clients)socket.terminate();wss.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await auth?.stop();rooms.clear();peers.clear();screens.clients.clear();screens.shares.clear();screens.cameras.clear();creationAttempts.clear();tickets.clear();joinAttempts.clear();}};
+  return {server,rooms,peers,screens,maintenance,url:`http://127.0.0.1:${server.address().port}`,stop:async()=>{stopped=true;clearInterval(cleanup);clearInterval(flush);clearInterval(metrics);for(const socket of wss.clients)socket.terminate();wss.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await auth?.stop();rooms.clear();peers.clear();screens.clients.clear();screens.shares.clear();screens.cameras.clear();creationAttempts.clear();tickets.clear();joinAttempts.clear();transfers.clear();}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const running=await startServer();console.log('VoiceBridge room relay ready');for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>void running.stop().then(()=>process.exit()));}

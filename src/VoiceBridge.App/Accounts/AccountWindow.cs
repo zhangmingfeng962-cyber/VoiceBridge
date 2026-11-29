@@ -15,17 +15,17 @@ public sealed class AccountWindow:Window
  private readonly AccountClient account;private readonly StackPanel fields=new(){Margin=new Thickness(32,20,32,28)};
  private static readonly Brush LabelBrush = new SolidColorBrush(Color.FromRgb(245,245,242));
  private readonly TextBlock heading=new(){FontSize=24,FontWeight=FontWeights.SemiBold,Foreground=LabelBrush},notice=new(){Foreground=new SolidColorBrush(Color.FromRgb(221,185,117)),Margin=new Thickness(0,16,0,12)};
- private readonly TextBox email=new(){MaxLength=254},code=new(){MaxLength=6},nickname=new(){MaxLength=20};
+ private readonly TextBox email=new(){MaxLength=254},code=new(){MaxLength=6},nickname=new(){MaxLength=20},previewInvite=new(){MaxLength=128};
  private readonly PasswordField password=new("密码"),again=new("确认密码"),oldPassword=new("当前密码");
  private Image? preview;
- private string mode="login",step="email",ticket="";private byte[]? avatar;private bool busy;private DateTime sendAfter;
+ private string mode="login",step="email",ticket="";private byte[]? avatar;private bool busy,showConnection;private DateTime sendAfter;
  public AccountWindow(bool profile=false,AccountClient? accountClient=null)
  {
   account=accountClient??AccountClient.Current;System.Windows.Automation.AutomationProperties.SetName(email,"邮箱");System.Windows.Automation.AutomationProperties.SetName(code,"邮箱验证码");System.Windows.Automation.AutomationProperties.SetName(nickname,"昵称");Title=profile?"个人资料 · VoiceBridge":"登录 · VoiceBridge";Width=470;Height=740;MinWidth=400;MinHeight=540;WindowStartupLocation=WindowStartupLocation.CenterOwner;ResizeMode=ResizeMode.CanResize;Content=new ScrollViewer{Content=fields,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};WindowAppearance.Apply(this);
-  if(profile&&account.User is not null)mode="profile";nickname.Text=account.User?.Nickname??new ProfileStore().Read().Nickname;Build();
+  if(profile&&account.User is not null)mode="profile";nickname.Text=account.User?.Nickname??AppRelease.Profiles().Read().Nickname;Build();
  }
  private void Label(string text)=>fields.Children.Add(new TextBlock{Text=text,Margin=new Thickness(0,16,0,6),FontSize=14,Foreground=LabelBrush});
- private Button Button(string text,Func<Task> action,bool primary=false){var button=new Button{Content=text,Margin=new Thickness(0,12,0,0),HorizontalAlignment=HorizontalAlignment.Stretch};if(primary)button.Style=(Style)Application.Current.FindResource("Primary");button.Click+=async(_,_)=>{if(busy)return;busy=true;button.IsEnabled=false;notice.Text="";try{await action();}catch(Exception ex){notice.Text=ex.GetBaseException().Message;}finally{busy=false;button.IsEnabled=true;}};fields.Children.Add(button);return button;}
+ private Button Button(string text,Func<Task> action,bool primary=false){var button=new Button{Content=text,Margin=new Thickness(0,12,0,0),HorizontalAlignment=HorizontalAlignment.Stretch};if(primary)button.Style=(Style)Application.Current.FindResource("Primary");button.Click+=async(_,_)=>{if(busy)return;busy=true;button.IsEnabled=false;notice.Text=text=="登录"?"正在连接 VoiceBridge…":"";try{await action();}catch(Exception ex){notice.Text=ConnectionRoute.Describe(ex,account.Origin,ConnectionRoute.Direct);if(text=="登录")button.Content="重试登录";}finally{busy=false;button.IsEnabled=true;}};fields.Children.Add(button);return button;}
  private void Change(string next){mode=next;step="email";ticket="";password.Value=again.Value="";notice.Text="";Build();}
  private void Build()
  {
@@ -38,10 +38,23 @@ public sealed class AccountWindow:Window
   }else if(step=="email"){
    Label("邮箱");fields.Children.Add(email);
    if(mode=="login"){Label("密码");fields.Children.Add(password);Button("登录",async()=>{await account.SignInAsync(email.Text,password.Value);DialogResult=true;Close();},true);Button("首次使用，注册账号",()=>{Change("register");return Task.CompletedTask;});Button("忘记密码",()=>{Change("reset");return Task.CompletedTask;});}
-   else{Label("验证码");fields.Children.Add(code);Button("获取验证码",async()=>{if(DateTime.UtcNow<sendAfter)throw new InvalidOperationException("请等待一分钟后重发");await account.RequestAsync("/api/auth/code",new{address=email.Text,purpose=mode},authenticated:false);sendAfter=DateTime.UtcNow.AddMinutes(1);notice.Text="验证码已发送，五分钟内有效。";});Button("验证邮箱",async()=>{ticket=await account.VerifyAsync(email.Text,code.Text,mode);step="password";Build();},true);Button("返回密码登录",()=>{Change("login");return Task.CompletedTask;});}
+   else{if(AppRelease.IsPreview&&mode=="register"){Label("测试邀请码");fields.Children.Add(previewInvite);}Label("验证码");fields.Children.Add(code);Button("获取验证码",async()=>{if(DateTime.UtcNow<sendAfter)throw new InvalidOperationException("请等待一分钟后重发");await account.RequestAsync("/api/auth/code",new{address=email.Text,purpose=mode,previewInvite=AppRelease.IsPreview?previewInvite.Text.Trim():null},authenticated:false);sendAfter=DateTime.UtcNow.AddMinutes(1);notice.Text="验证码已发送，五分钟内有效。";});Button("验证邮箱",async()=>{ticket=await account.VerifyAsync(email.Text,code.Text,mode);step="password";Build();},true);Button("返回密码登录",()=>{Change("login");return Task.CompletedTask;});}
   }else{
    Label("设置密码");PasswordHint();fields.Children.Add(password);Label("再次输入密码");fields.Children.Add(again);if(mode=="register"){Label("昵称");fields.Children.Add(nickname);AddAvatarPreview();Button("选择头像（可稍后设置）",ChooseAvatarAsync);}
    Button(mode=="register"?"注册并登录":"保存新密码",async()=>{ValidatePassword();if(mode=="register"){await account.RegisterAsync(ticket,password.Value,nickname.Text);if(avatar is not null)try{await account.UploadAvatarAsync(avatar);}catch{MessageBox.Show(this,"账号已创建，头像可在个人资料中重新上传。");}DialogResult=true;Close();}else{await account.RequestAsync("/api/auth/reset",new{verificationToken=ticket,password=password.Value},authenticated:false);Change("login");notice.Text="密码已更新，请使用新密码登录。";}},true);Button("重新验证邮箱",()=>{Change(mode);return Task.CompletedTask;});
+  }
+  if(mode=="login")
+  {
+   Button("检查连接",async()=>{
+    showConnection=true;Build();notice.Text="正在检查连接…";
+    notice.Text=await ConnectionRoute.CheckAsync(account.Origin);
+   });
+   if(showConnection)
+   {
+    var direct=new CheckBox{Content="仅 VoiceBridge 使用直连",IsChecked=ConnectionRoute.Direct,Margin=new Thickness(0,12,0,0),Foreground=LabelBrush};
+    direct.Checked+=(_,_)=>ConnectionRoute.SetDirect(true);direct.Unchecked+=(_,_)=>ConnectionRoute.SetDirect(false);
+    fields.Children.Add(direct);
+   }
   }
   fields.Children.Add(notice);
  }

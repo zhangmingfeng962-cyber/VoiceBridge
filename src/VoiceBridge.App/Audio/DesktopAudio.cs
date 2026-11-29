@@ -58,14 +58,15 @@ public sealed class DesktopAudio : IRoomAudio
     private int networkEpoch;
     public void SetNetworkConnected(bool connected) { networkConnected = connected; Interlocked.Increment(ref networkEpoch); }
     public DesktopAudio(Action<byte, byte[]> publish) => this.publish = publish;
+    internal bool StartMuted { get; set; }
     public async Task StartAsync()
     {
         var initial = await Task.Run(AudioSources.Read); Volatile.Write(ref inventory, initial);
         monitor = Task.Run(MonitorAsync);
         pump = new Thread(Pump) { IsBackground = true, Name = "Room Opus transmit" }; pump.Start();
         // Listening starts with the room, but microphone opens on entry as requested; application capture remains off.
-        var saved = new ProfileStore().Read();
-        await ApplyAsync(new() { Microphone = true, NoiseSuppression = saved.NoiseSuppression, MicrophoneGain = saved.MicrophoneGain, SpeakerGain = saved.SpeakerGain, MusicGain = saved.MusicGain, TalkMode = saved.TalkMode, TalkKey = saved.TalkKey, MicrophoneId = saved.MicrophoneId, OutputId = saved.OutputId });
+        var saved = AppRelease.Profiles().Read();
+        await ApplyAsync(new() { Microphone = !StartMuted, NoiseSuppression = saved.NoiseSuppression, MicrophoneGain = saved.MicrophoneGain, SpeakerGain = saved.SpeakerGain, MusicGain = saved.MusicGain, TalkMode = saved.TalkMode, TalkKey = saved.TalkKey, MicrophoneId = saved.MicrophoneId, OutputId = saved.OutputId });
     }
     public Task ApplyAsync(AudioOptions next) { long approval = Interlocked.Read(ref privacyEpoch); return Task.Run(() => ApplyCoreAsync(next, approval)); }
     private async Task ApplyCoreAsync(AudioOptions next, long approval)

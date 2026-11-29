@@ -1,11 +1,11 @@
 import {Worker} from 'node:worker_threads';
-import {randomBytes,createHash} from 'node:crypto';
+import {randomBytes,createHash,timingSafeEqual} from 'node:crypto';
 import {isIP} from 'node:net';
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {configuredMailer} from './mail.mjs';
 
-export async function createAuth({directory=process.env.AUTH_DATA_ROOT||'/var/lib/voicebridge/accounts',sendMail=configuredMailer(),freeRemaining=Number(process.env.MAIL_FREE_REMAINING||0),dailyLimit=Number(process.env.MAIL_DAILY_LIMIT||180),onChange=()=>{},authorizeAttachment=()=>false}={}){
+export async function createAuth({directory=process.env.AUTH_DATA_ROOT||'/var/lib/voicebridge/accounts',sendMail=configuredMailer(),freeRemaining=Number(process.env.MAIL_FREE_REMAINING||0),dailyLimit=Number(process.env.MAIL_DAILY_LIMIT||180),onChange=()=>{},authorizeAttachment=()=>false,previewInviteHash=null}={}){
  if(!Number.isSafeInteger(freeRemaining)||freeRemaining<0||!Number.isFinite(dailyLimit)||dailyLimit<1||dailyLimit>180)throw Error('Invalid finite mail quota');
  const worker=new Worker(new URL('./auth-store.worker.mjs',import.meta.url),{workerData:{directory,freeRemaining,dailyLimit},resourceLimits:{maxOldGenerationSizeMb:128}}),pending=new Map(),attachments=new Map();let next=0,readyResolve,readyReject,failed;
  const ready=new Promise((resolve,reject)=>{readyResolve=resolve;readyReject=reject;});
@@ -25,7 +25,13 @@ export async function createAuth({directory=process.env.AUTH_DATA_ROOT||'/var/li
    if(p==='/api/me'&&req.method==='GET'){const identity=await authenticate(req);if(!identity)throw Object.assign(Error('请先登录'),{status:401});reply(res,200,{user:identity.user,expires:identity.expires});return true;}
    if(!['POST','PATCH'].includes(req.method)){reply(res,405,{error:'Method not allowed'});return true;}
    const body=await readBody(req),ip=address(req),session=token(req);let result;
-   if(p==='/api/auth/code'){if(!sendMail)throw Object.assign(Error('注册邮件服务尚未启用；已有账号可以使用密码登录'),{status:503});const mail=await rpc('requestCode',{...body,ip});try{await sendMail(mail);}catch{await rpc('cancelCode',{address:mail.address,purpose:mail.purpose});throw Object.assign(Error('邮件发送失败，请稍后重试'),{status:503});}reply(res,200,{sent:true,retryAfter:60});return true;}
+   if(p==='/api/auth/code'){
+    if(previewInviteHash&&body.purpose==='register'){
+      const code=typeof body.previewInvite==='string'&&/^[A-Za-z0-9_-]{12,128}$/.test(body.previewInvite)?body.previewInvite:'';
+      if(!timingSafeEqual(createHash('sha256').update(code).digest(),Buffer.from(previewInviteHash,'hex')))
+        throw Object.assign(Error('请输入有效的测试邀请码'),{status:403});
+    }
+    if(!sendMail)throw Object.assign(Error('注册邮件服务尚未启用；已有账号可以使用密码登录'),{status:503});const mail=await rpc('requestCode',{...body,ip});try{await sendMail(mail);}catch{await rpc('cancelCode',{address:mail.address,purpose:mail.purpose});throw Object.assign(Error('邮件发送失败，请稍后重试'),{status:503});}reply(res,200,{sent:true,retryAfter:60});return true;}
    if(p==='/api/auth/verify')result=await rpc('verifyCode',{...body,ip});
    else if(p==='/api/auth/register')result=await rpc('register',body);
    else if(p==='/api/auth/login')result=await rpc('login',{...body,ip});

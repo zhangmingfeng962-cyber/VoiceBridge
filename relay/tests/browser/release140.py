@@ -46,10 +46,16 @@ with sync_playwright() as playwright:
         landing=page(browser.new_context(viewport={'width':width,'height':880},reduced_motion='reduce' if width==390 else 'no-preference'))
         landing.goto(origin,wait_until='networkidle')
         expect(landing.get_by_role('heading',name='VoiceBridge')).to_be_visible()
+        expect(landing.locator('#rooms')).to_have_count(0)
+        expect(landing.locator('#invitation')).to_have_count(0)
+        assert landing.evaluate('document.querySelector("#homeDots").getBoundingClientRect().height===innerHeight')
         assert landing.evaluate('document.documentElement.scrollWidth===innerWidth')
         if width!=390:
             expect(landing.locator('.techTextReady')).to_be_visible()
         landing.screenshot(path=str(root/f'home-{width}.png'),full_page=True)
+        landing.get_by_role('link',name='房间大厅',exact=True).click()
+        expect(landing.locator('#rooms')).to_be_visible()
+        expect(landing.locator('#invitation')).to_be_visible()
         landing.context.close()
     report['homeWidths']=[390,768,1440]
 
@@ -107,6 +113,13 @@ with sync_playwright() as playwright:
         return p
 
     a=fresh_member(1,True)
+    a.locator('#audioSettings').click()
+    mic_menu=a.get_by_role('combobox',name='真实麦克风',exact=True)
+    mic_menu.press('ArrowDown')
+    expect(a.get_by_role('option',name='系统默认麦克风')).to_be_visible()
+    mic_menu.press('Escape')
+    expect(a.get_by_role('listbox',name='真实麦克风')).to_have_count(0)
+    a.locator('#closeSettings').click()
     b=fresh_member(2)
     screen=viewer()
     expect(a.locator('#onlineCount')).to_have_text('4 / 8 人')
@@ -142,12 +155,15 @@ with sync_playwright() as playwright:
     expect(b.locator('#cameraPreview')).to_be_visible(timeout=9000)
     expect(b.locator('#cameraDevice option[value=test-two]')).to_have_count(1)
     b.evaluate('window.previousCamera=document.querySelector("#cameraPreview").srcObject.getVideoTracks()[0]')
-    b.locator('#cameraDevice').select_option('test-two')
+    b.get_by_role('combobox',name='摄像头设备').click()
+    b.get_by_role('option',name='合成摄像头 B').click()
     b.wait_for_function('()=>window.previousCamera.readyState==="ended"')
     expect(b.locator('#cameraPreview')).to_be_visible()
     expect(screen.locator('#screenVideo')).to_be_visible(timeout=9000)
     a.wait_for_function('()=>document.querySelector("#screenVideo").videoWidth>0',timeout=25000)
     screen.wait_for_function('()=>[...document.querySelectorAll(".cameraTile video")].filter(v=>v.videoWidth>0).length===2',timeout=25000)
+    expect(screen.locator('.memberHead .memberCamera .cameraTile video:visible')).to_have_count(2)
+    expect(a.locator('.memberHead #cameraPreview')).to_be_visible()
     screen.screenshot(path=str(root/'room-1440.png'),full_page=True)
     for width in (768,390):
         screen.set_viewport_size({'width':width,'height':850})

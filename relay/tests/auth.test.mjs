@@ -117,3 +117,64 @@ test('a burst of unchanged legacy flags keeps connection available and muting im
   assert.equal(peer.socket.readyState,WebSocket.OPEN);
  }finally{await f.close();}
 });
+
+test('desktop takeover is account- and browser-session-bound, keeps the seat and carries audio sequences',async()=>{
+ const f=await fixture();
+ try{
+  const user=await f.register(),wrong=await f.register('other@example.com'),room=(await f.call('/api/rooms',{name:'接管验证'},user.token)).data;
+  const browser=await f.join(room,user),route='/api/rooms/'+room.id+'/desktop-transfer';
+  assert.equal((await f.call(route,{memberId:browser.id,resumeToken:browser.resumeToken},wrong.token)).status,403);
+  const issued=await f.call(route,{memberId:browser.id,resumeToken:browser.resumeToken},user.token);
+  assert.equal(issued.status,200);const {ticket}=issued.data;
+  assert.equal((await f.call(route+'/status',{ticket},wrong.token)).status,410);
+  assert.deepEqual((await f.call(route+'/status',{ticket},user.token)).data,{ready:false});
+  const wrongSocket=new WebSocket(f.service.url.replace('http:','ws:')+'/api/rooms/'+room.id+'/voice',{origin:f.service.url,headers:{Authorization:'Bearer '+wrong.token}});
+  const failed=once(wrongSocket,'close');await once(wrongSocket,'open');
+  wrongSocket.send(JSON.stringify({type:'join',version:4,role:'desktop',transfer:ticket}));
+  assert.equal((await failed)[0],4013);
+  assert.equal(browser.socket.readyState,WebSocket.OPEN);
+  const old=f.service.peers.get(browser.id);old.lastSequences=[44,91];
+  const browserClose=once(browser.socket,'close');
+  const desktop=await f.join(room,user,{role:'desktop',transfer:ticket});
+  assert.equal((await browserClose)[0],4014);
+  assert.equal(desktop.id,browser.id);assert.equal(desktop.transferred,true);
+  assert.equal(desktop.microphone,false);assert.deepEqual(desktop.lastSequences,[44,91]);
+  assert.equal(f.service.peers.size,1);
+  const ready=await f.call(route+'/status',{ticket},user.token);
+  assert.deepEqual(ready.data,{ready:true,memberId:desktop.id,controlToken:desktop.controlToken});
+  const media=await f.join(room,user,{role:'media',memberId:desktop.id,controlToken:desktop.controlToken,videoVersion:2});
+  const control=await f.join(room,user,{role:'controller',memberId:desktop.id,controlToken:desktop.controlToken,controlOnly:true});
+  assert.equal(media.role,'media');assert.equal(control.role,'controller');
+  const seat=f.service.peers.get(browser.id);
+  assert.equal(f.service.screens.clients.get(browser.id).socket,seat.media);
+  assert.notEqual(seat.controller,seat.media);assert.equal(f.service.peers.size,1);
+  const replay=new WebSocket(f.service.url.replace('http:','ws:')+'/api/rooms/'+room.id+'/voice',{origin:f.service.url,headers:{Authorization:'Bearer '+user.token}});
+  const replayClosed=once(replay,'close');await once(replay,'open');
+  replay.send(JSON.stringify({type:'join',version:4,role:'desktop',transfer:ticket}));
+  assert.equal((await replayClosed)[0],4013);
+ }finally{await f.close();}
+});
+
+test('preview requires a registration invitation and exposes its own scheme and room quota',async()=>{
+ const invite='synthetic-beta-invitation',dir=await mkdtemp(path.join(os.tmpdir(),'vb-preview-')),mail=[];
+ const previewInviteHash=createHash('sha256').update(invite).digest('hex');
+ const service=await startServer({port:0,host:'127.0.0.1',origin:'http://127.0.0.1',channel:'preview',publishKeyHash,
+  authRequired:true,authOptions:{directory:dir,previewInviteHash,freeRemaining:10,sendMail:async message=>mail.push(message)}});
+ const post=async(route,body,bearer)=>{
+  const result=await fetch(service.url+route,{method:'POST',headers:{'Content-Type':'application/json','X-VoiceBridge-Client':'desktop',...(bearer?{Authorization:'Bearer '+bearer}:{})},body:JSON.stringify(body)});
+  return [result.status,await result.json()];
+ };
+ try{
+  const health=await (await fetch(service.url+'/health')).json();
+  assert.equal(health.release,'0.15.0-beta.1');assert.equal(health.roomLimit,1);
+  assert.match(await (await fetch(service.url+'/lobby')).text(),/data-scheme="voicebridge-preview"/);
+  const address='preview-test@example.com',purpose='register';
+  assert.equal((await post('/api/auth/code',{address,purpose}))[0],403);
+  assert.equal(mail.length,0);
+  assert.equal((await post('/api/auth/code',{address,purpose,previewInvite:invite}))[0],200);
+  const [,grant]=await post('/api/auth/verify',{address,purpose,code:mail[0].code});
+  const [,login]=await post('/api/auth/register',{verificationToken:grant.verificationToken,password,nickname:'测试用户'});
+  assert.equal((await post('/api/rooms',{name:'唯一测试房'},login.token))[0],201);
+  assert.equal((await post('/api/rooms',{name:'超过额度'},login.token))[0],429);
+ }finally{await service.stop();await rm(dir,{recursive:true,force:true});}
+});

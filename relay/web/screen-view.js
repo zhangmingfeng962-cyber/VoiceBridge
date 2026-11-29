@@ -4,9 +4,9 @@ const byId=id=>document.getElementById(id);
 const names={window:'软件窗口',monitor:'桌面／显示器',browser:'浏览器标签页'};
 
 export class ScreenView{
-  constructor({send,sound,setSound,setVolume,setSource,setListening,audioPressure}){
-    Object.assign(this,{send,sound,setSound,setVolume,setSource,setListening,audioPressure});this.engine=null;this.joined=false;this.state={owner:null};
-    this.cameras=new CameraView({send,displaySession:()=>this.engine?.session,displaySelecting:()=>!!this.engine?.selecting,audioPressure});
+  constructor({send,sound,setSound,setVolume,setSource,setListening,audioPressure,memberSlot}){
+    Object.assign(this,{send,sound,setSound,setVolume,setSource,setListening,audioPressure,memberSlot});this.engine=null;this.joined=false;this.state={owner:null};
+    this.cameras=new CameraView({send,displaySession:()=>this.engine?.session,displaySelecting:()=>!!this.engine?.selecting,audioPressure,memberSlot});
     byId('screenStart').onclick=()=>{if(!this.cameras.selecting)void this.engine?.select();};
     byId('screenChange').onclick=()=>{if(!this.cameras.selecting)void this.engine?.select(true);};
     byId('screenPause').onclick=()=>void this.engine?.pause();

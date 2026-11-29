@@ -22,7 +22,7 @@ public sealed class ScreenWindow:Window
  {
   try{
    _=CoreWebView2Environment.GetAvailableBrowserVersionString();
-   var environment=await CoreWebView2Environment.CreateAsync(userDataFolder:Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VoiceBridge","WebView2"));await view.EnsureCoreWebView2Async(environment);if(closing)return;
+   var environment=await CoreWebView2Environment.CreateAsync(userDataFolder:AppRelease.LocalPath("WebView2"));await view.EnsureCoreWebView2Async(environment);if(closing)return;
    view.CoreWebView2.Settings.AreDevToolsEnabled=false;view.CoreWebView2.Settings.AreHostObjectsAllowed=false;view.CoreWebView2.Settings.AreDefaultContextMenusEnabled=true;
    view.CoreWebView2.NavigationStarting+=(_,e)=>{if(!Uri.TryCreate(e.Uri,UriKind.Absolute,out var uri)||uri.GetLeftPart(UriPartial.Authority)!=allowedOrigin){e.Cancel=true;} };
    view.CoreWebView2.NewWindowRequested+=(_,e)=>{e.Handled=true;if(Uri.TryCreate(e.Uri,UriKind.Absolute,out var uri)&&uri.GetLeftPart(UriPartial.Authority)==allowedOrigin)Process.Start(new ProcessStartInfo(e.Uri){UseShellExecute=true});};

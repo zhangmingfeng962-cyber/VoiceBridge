@@ -1,0 +1,180 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {resolve4} from 'node:dns/promises';
+import {createHash,randomBytes,verify} from 'node:crypto';
+import {gunzipSync} from 'node:zlib';
+import {spawnSync} from 'node:child_process';
+
+const [commit,manifestHash,feedSignature,inviteHash]=process.argv.slice(2);
+const hex=(value,n)=>typeof value==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(value);
+if(process.platform!=='linux'||process.getuid?.()!==0||!hex(commit,40)||!hex(manifestHash,64)||
+   !hex(inviteHash,64)||typeof feedSignature!=='string'||!/^[A-Za-z0-9+/=]{80,180}$/.test(feedSignature))
+  throw Error('Use the verified preview deployment parameters on the existing ECS');
+const host='preview.voicebridge-room.cn',origin='https://'+host,publicIp='121.196.145.43',version='0.15.0-beta.1';
+const api='https://api.github.com/repos/zhangmingfeng962-cyber/VoiceBridge/';
+const node='/opt/voicebridge/runtime/node-v22.23.3-linux-x64/bin/node';
+const cache='/var/lib/voicebridge-preview-transfer',base='/opt/voicebridge-preview',accounts='/var/lib/voicebridge-preview/accounts';
+const release=base+'/releases/'+version+'-'+commit.slice(0,8),relay=release+'/relay',pub=release+'/public';
+const digest=value=>createHash('sha256').update(value).digest('hex');
+const updateKey='-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnxXrGYe69fS7y43HQRFhc8nmlodQ\nAIkuXRRi39iIkvEu6xpzxD8o5n4B9Kax54LeY9W06aFqgdt04DNZRtuHyA==\n-----END PUBLIC KEY-----';
+process.umask(0o022);
+const addresses=await resolve4(host);
+if(addresses.length!==1||addresses[0]!==publicIp)throw Error('Preview DNS has not reached the matching Hangzhou ECS address');
+
+function run(bin,args){
+  const result=spawnSync(bin,args,{encoding:'utf8',timeout:180000});
+  if(result.status!==0)throw Error(bin+' failed: '+(result.stderr||result.error?.message||result.stdout||'').slice(0,1200));
+  return result.stdout;
+}
+
+async function get(route,max,accept='application/vnd.github+json'){
+  const response=await fetch(api+route,{headers:{Accept:accept,'User-Agent':'VoiceBridge-Preview'},signal:AbortSignal.timeout(120000)});
+  if(!response.ok)throw Error('GitHub asset HTTP '+response.status);
+  let size=0;const chunks=[];
+  for await(const piece of response.body){size+=piece.length;if(size>max)throw Error('GitHub asset size exceeded');chunks.push(piece);}
+  return Buffer.concat(chunks);
+}
+await fs.mkdir(cache,{recursive:true,mode:0o700});
+const cacheInfo=await fs.lstat(cache);
+if(!cacheInfo.isDirectory()||cacheInfo.isSymbolicLink()||cacheInfo.uid!==0||(cacheInfo.mode&0o077))throw Error('Invalid private preview cache');
+const content=JSON.parse(await get('contents/deployment/preview-transfer.json?ref='+commit,131072));
+const raw=Buffer.from(content.content,'base64');
+if(content.encoding!=='base64'||digest(raw)!==manifestHash)throw Error('Preview manifest pin mismatch');
+const manifest=JSON.parse(raw);
+const packageName='VoiceBridge.Desktop.Preview-'+version+'-win-x64-preview-full.nupkg';
+const feedName='releases.win-x64-preview.json';
+const names=['VoiceBridgeSetup.exe',packageName,feedName,'build-manifest.json','VoiceBridge-v'+version+'-source.zip'];
+if(manifest.version!==version||!hex(manifest.sourceCommit,40)||!hex(manifest.sha256,64)||
+  !Array.isArray(manifest.chunks)||!manifest.chunks.length||manifest.chunks.length>48||
+  Object.keys(manifest.files||{}).sort().join('|')!==[...names].sort().join('|'))throw Error('Preview manifest schema invalid');
+for(const item of [...manifest.chunks,manifest.relay])
+  if(!hex(item.blob,40)||!hex(item.sha256,64)||!Number.isSafeInteger(item.bytes)||item.bytes<1||item.bytes>4194304)throw Error('Invalid blob declaration');
+for(const item of Object.values(manifest.files))
+  if(!hex(item.sha256,64)||!Number.isSafeInteger(item.bytes)||item.bytes<1||item.bytes>95000000)throw Error('Invalid file declaration');
+if(manifest.chunks.reduce((n,item)=>n+item.bytes,0)!==manifest.bytes||manifest.bytes>175000000)throw Error('Invalid transfer size');
+
+async function blob(item){
+  const local=path.join(cache,item.sha256);
+  let data;
+  try{data=await fs.readFile(local);}catch(e){if(e.code!=='ENOENT')throw e;}
+  if(!data||data.length!==item.bytes||digest(data)!==item.sha256){
+    data=await get('git/blobs/'+item.blob,item.bytes*2+4096,'application/vnd.github.raw+json');
+    if(data.length!==item.bytes)data=Buffer.from(JSON.parse(data).content,'base64');
+    if(data.length!==item.bytes||digest(data)!==item.sha256)throw Error('Preview blob hash mismatch');
+    await fs.writeFile(local,data,{mode:0o600});
+  }
+  return data;
+}
+
+let cursor=0;
+async function fetchChunks(){
+  while(cursor<manifest.chunks.length){const index=cursor++;await blob(manifest.chunks[index]);console.log('Verified preview chunk',index+1,manifest.chunks.length);}
+}
+await Promise.all([fetchChunks(),fetchChunks(),fetchChunks()]);
+const packed=Buffer.concat(await Promise.all(manifest.chunks.map(item=>fs.readFile(path.join(cache,item.sha256)))));
+if(digest(packed)!==manifest.sha256)throw Error('Preview archive hash mismatch');
+const archive=gunzipSync(packed,{maxOutputLength:195000000}),files=new Map();
+for(let offset=0;offset+512<=archive.length;){
+  const header=archive.subarray(offset,offset+512);
+  if(header.every(b=>b===0))break;
+  const name=header.subarray(0,100).toString().split('\0')[0];
+  const bytes=parseInt(header.subarray(124,136).toString().replace(/\0/g,'').trim(),8);
+  if(!names.includes(name)||files.has(name)||manifest.files[name].bytes!==bytes||![0,48].includes(header[156])||offset+512+bytes>archive.length)
+    throw Error('Unexpected preview archive entry');
+  const data=archive.subarray(offset+512,offset+512+bytes);
+  if(digest(data)!==manifest.files[name].sha256)throw Error('Preview archive entry hash mismatch');
+  files.set(name,data);offset+=512+Math.ceil(bytes/512)*512;
+}
+if(files.size!==names.length||!verify('sha256',files.get(feedName),updateKey,Buffer.from(feedSignature,'base64')))throw Error('Preview feed signature invalid');
+const entries=JSON.parse(files.get(feedName)).Assets;
+if(!Array.isArray(entries)||entries.length!==1||entries[0].PackageId!=='VoiceBridge.Desktop.Preview'||
+  entries[0].FileName!==packageName||entries[0].SHA256.toLowerCase()!==manifest.files[packageName].sha256||
+  entries[0].Size!==manifest.files[packageName].bytes)throw Error('Feed is not the isolated preview package');
+const sources=JSON.parse(gunzipSync(await blob(manifest.relay),{maxOutputLength:10000000}));
+if(!Object.hasOwn(sources,'server.mjs')||!Object.hasOwn(sources,'web/lobby.html')||Object.keys(sources).length>200)throw Error('Invalid preview relay');
+for(const [name,contents] of Object.entries(sources)){
+  if(name.includes('..')||!(/^[a-zA-Z0-9_./-]+$/.test(name))||!path.resolve(relay,name).startsWith(relay+'/'))throw Error('Unsafe preview relay entry');
+  const target=path.join(relay,name);
+  await fs.mkdir(path.dirname(target),{recursive:true,mode:0o755});await fs.writeFile(target,Buffer.from(contents,'base64'),{mode:0o644});
+}
+for(const [name,data] of files){
+  const target=path.join(pub,name.endsWith('.nupkg')||name===feedName?'updates':'downloads',name);
+  await fs.mkdir(path.dirname(target),{recursive:true,mode:0o755});await fs.writeFile(target,data,{mode:0o644});
+}
+await fs.writeFile(path.join(pub,'updates',feedName+'.sig'),feedSignature,{mode:0o644});
+await fs.writeFile(path.join(pub,'downloads','SHA256SUMS.txt'),names.map(name=>manifest.files[name].sha256+'  '+name).join('\n')+'\n',{mode:0o644});
+run(node,['--check',relay+'/server.mjs']);
+
+if(spawnSync('id',['-u','voicebridge-preview']).status!==0)
+  run('useradd',['--system','--user-group','--home-dir','/var/lib/voicebridge-preview','--shell','/usr/sbin/nologin','voicebridge-preview']);
+await fs.mkdir(accounts,{recursive:true,mode:0o700});
+run('chown',['voicebridge-preview:voicebridge-preview',path.dirname(accounts),accounts]);
+await fs.chmod(accounts,0o700);
+await fs.mkdir('/etc/voicebridge-preview',{recursive:true,mode:0o700});
+const reference=await fs.readFile('/etc/voicebridge/relay.env','utf8');
+const inherited=reference.split('\n').filter(line=>/^(MAIL_(ENABLED|USER|PASSWORD|FROM)|STUN_URLS|TURN_URLS|TURN_SHARED_SECRET)=/.test(line));
+const environment=[...inherited,'PORT=3103','PUBLIC_ORIGIN='+origin,'PUBLIC_ROOM_CREATION=1','PUBLISH_KEY_HASH='+digest(randomBytes(32)),
+ 'AUTH_DATA_ROOT='+accounts,'VOICEBRIDGE_CHANNEL=preview','PREVIEW_INVITE_HASH='+inviteHash,
+ 'MAIL_FREE_REMAINING=60','MAIL_DAILY_LIMIT=10','SCREEN_VIDEO_BUDGET_BPS=2000000'].join('\n')+'\n';
+await fs.writeFile('/etc/voicebridge-preview/relay.env',environment,{mode:0o600});
+
+const unit='/etc/systemd/system/voicebridge-preview.service';
+await fs.writeFile(unit,[
+ '[Unit]','Description=VoiceBridge isolated preview','After=network-online.target nginx.service','',
+ '[Service]','User=voicebridge-preview','Group=voicebridge-preview','WorkingDirectory='+relay,
+ 'EnvironmentFile=/etc/voicebridge-preview/relay.env','ExecStart='+node+' '+relay+'/preview-launcher.mjs',
+ 'Restart=on-failure','NoNewPrivileges=true','ProtectSystem=strict','ProtectHome=true','PrivateTmp=true',
+ 'ReadWritePaths='+accounts,'MemoryMax=512M','CPUWeight=20','','[Install]','WantedBy=multi-user.target',''
+].join('\n'),{mode:0o644});
+await fs.writeFile(relay+'/preview-launcher.mjs',[
+ "import {startServer} from './server.mjs';",
+ "const active=await startServer({host:'127.0.0.1'});",
+ "for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>void active.stop().then(()=>process.exit()));"
+].join('\n'),{mode:0o644});
+
+const conf='/etc/nginx/conf.d/voicebridge-preview.conf',acme='/var/www/voicebridge-preview-acme';
+let old=null;
+try{old=await fs.readFile(conf,'utf8');if(!old.startsWith('# VoiceBridge isolated preview\n'))throw Error('Existing preview virtual host is not managed by this deployment');}
+catch(e){if(e.code!=='ENOENT')throw e;}
+await fs.mkdir(acme,{recursive:true,mode:0o755});
+const httpConfig=['# VoiceBridge isolated preview','server {','  listen 80;','  server_name '+host+';',
+ '  location ^~ /.well-known/acme-challenge/ { root '+acme+'; try_files $uri =404; }',
+ '  location / { return 308 https://$host$request_uri; }','}',''].join('\n');
+async function writeConfig(value){
+  await fs.writeFile(conf,value,{mode:0o644});
+  run('nginx',['-t']);
+  if(!run('nginx',['-T']).includes('server_name '+host+';'))throw Error('Preview virtual host is not included');
+  run('systemctl',['reload','nginx']);
+}
+try{
+  const cert='/etc/letsencrypt/live/'+host;
+  try{await fs.access(cert+'/fullchain.pem');await fs.access(cert+'/privkey.pem');}
+  catch(e){
+    if(e.code!=='ENOENT')throw e;
+    await writeConfig(httpConfig);
+    run('certbot',['certonly','--webroot','-w',acme,'-d',host,'--non-interactive','--reuse-key']);
+  }
+  run('systemctl',['daemon-reload']);run('systemctl',['enable','--now','voicebridge-preview']);
+  run('systemctl',['restart','voicebridge-preview']);
+  let health;
+  for(let attempt=0;attempt<25;attempt++){
+    try{health=await(await fetch('http://127.0.0.1:3103/health')).json();if(health.ready)break;}catch{}
+    await new Promise(res=>setTimeout(res,400));
+  }
+  if(health?.release!==version||health.channel!=='preview'||health.roomLimit!==1)throw Error('Preview is not ready');
+  const tlsConfig=['limit_conn_zone $server_name zone=vb_beta_downloads:1m;','server {','  listen 443 ssl;',
+    '  server_name '+host+';','  ssl_certificate '+cert+'/fullchain.pem;','  ssl_certificate_key '+cert+'/privkey.pem;',
+    '  client_max_body_size 1500k;',
+    '  location ~ ^/(downloads|updates)/ { root '+pub+'; limit_conn vb_beta_downloads 2; limit_rate 256k; try_files $uri =404; }',
+    '  location / { proxy_pass http://127.0.0.1:3103; proxy_http_version 1.1; proxy_set_header Host $host;',
+    '    proxy_set_header X-Real-IP $remote_addr; proxy_set_header Upgrade $http_upgrade;',
+    '    proxy_set_header Connection "upgrade"; proxy_read_timeout 3600s; }','}',''].join('\n');
+  await writeConfig(httpConfig+tlsConfig);
+  const publicHealth=JSON.parse(run('curl',['-fsS','--max-time','10','--resolve',host+':443:127.0.0.1',origin+'/health']));
+  if(publicHealth.release!==version||publicHealth.channel!=='preview')throw Error('Public preview HTTPS health mismatch');
+  console.log('Preview HTTPS ready',origin,version,manifest.sourceCommit);
+}catch(error){
+  if(old!==null)await writeConfig(old);
+  else {await fs.unlink(conf).catch(()=>{});run('nginx',['-t']);run('systemctl',['reload','nginx']);run('systemctl',['stop','voicebridge-preview']);}
+  throw error;
+}

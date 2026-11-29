@@ -7,7 +7,10 @@ test('public landing is separate from invited room and displays the registered I
   const service=await startServer({port:0,host:'127.0.0.1',publishKeyHash:createHash('sha256').update('test').digest('hex')});
   try{
     const home=await fetch(service.url+'/'),text=await home.text();
-    assert.equal(home.status,200);assert.match(text,/下载 Windows 客户端/);assert.match(text,/渝ICP备2026026961号-1/);assert.match(text,/https:\/\/beian.miit.gov.cn\//);assert.doesNotMatch(text,/id="screenStart"/);
+    assert.equal(home.status,200);assert.match(text,/href="\/downloads\/VoiceBridgeSetup.exe"/);assert.match(text,/href="\/lobby"/);
+    assert.doesNotMatch(text,/id="rooms"|id="invitation"/);
+    const lobby=await (await fetch(service.url+'/lobby')).text();
+    assert.match(lobby,/id="rooms"/);assert.match(lobby,/id="invitation"/);assert.match(text,/渝ICP备2026026961号-1/);assert.match(text,/https:\/\/beian.miit.gov.cn\//);assert.doesNotMatch(text,/id="screenStart"/);
     const room=await (await fetch(service.url+'/room/'+'a'.repeat(32))).text();assert.match(room,/id="screenStart"/);assert.match(room,/渝ICP备2026026961号-1/);
     assert.equal((await fetch(service.url+'/home.js')).headers.get('content-type'),'text/javascript; charset=utf-8');
   }finally{await service.stop();}

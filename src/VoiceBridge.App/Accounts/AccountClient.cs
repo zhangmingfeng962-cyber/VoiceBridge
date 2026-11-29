@@ -14,37 +14,50 @@ public sealed record AccountSession(string Token,long Expires,AccountProfile Use
 public sealed class AccountClient
 {
  public static AccountClient Current {get;}=new();
- private readonly HttpClient http;
+ private readonly HttpClient? injectedClient;
+ private readonly string origin;
+ private HttpClient Http=>injectedClient??ConnectionRoute.For(origin);
  private readonly string file;
  private readonly SemaphoreSlim gate=new(1);
  private long identityRevision;
  public AccountSession? Session {get;private set;}
  public AccountProfile? User=>Session?.User;
  public string? Bearer=>Session?.Token;
- public string Origin=>http.BaseAddress!.GetLeftPart(UriPartial.Authority);
+ public string Origin=>origin;
+ public bool RestoreUnavailable{get;private set;}
  public event Action? Changed;
- public AccountClient():this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"VoiceBridge","account.bin"),new HttpClient{BaseAddress=new(RoomService.DefaultOrigin),Timeout=TimeSpan.FromSeconds(25)}){}
- internal AccountClient(string storageFile,HttpClient client){file=storageFile;http=client;http.DefaultRequestHeaders.Add("X-VoiceBridge-Client","desktop");try{if(File.Exists(file)&&new FileInfo(file).Length<32768)Session=JsonSerializer.Deserialize<AccountSession>(UserSecret.Unprotect(File.ReadAllBytes(file)),RoomCipher.JsonOptions);}catch{Session=null;}}
+ public AccountClient():this(AppRelease.RoamingPath("account.bin"),null){}
+ internal AccountClient(string storageFile,HttpClient? client){file=storageFile;injectedClient=client;origin=client?.BaseAddress?.GetLeftPart(UriPartial.Authority)??RoomService.DefaultOrigin;try{if(File.Exists(file)&&new FileInfo(file).Length<32768)Session=JsonSerializer.Deserialize<AccountSession>(UserSecret.Unprotect(File.ReadAllBytes(file)),RoomCipher.JsonOptions);}catch{Session=null;}}
  private void Save(){try{Directory.CreateDirectory(Path.GetDirectoryName(file)!);var temp=file+".tmp";if(Session is null){File.Delete(file);File.Delete(temp);}else{File.WriteAllBytes(temp,UserSecret.Protect(JsonSerializer.SerializeToUtf8Bytes(Session,RoomCipher.JsonOptions)));File.Move(temp,file,true);}}catch(IOException){}catch(UnauthorizedAccessException){}Changed?.Invoke();}
  public async Task<JsonElement> RequestAsync(string route,object? body=null,HttpMethod? method=null,bool authenticated=true)
  {
-  using var request=new HttpRequestMessage(method??HttpMethod.Post,route);
+  using var request=NewRequest(method??HttpMethod.Post,route);
   if(authenticated&&Bearer is {} token)request.Headers.Authorization=new("Bearer",token);
   if(method!=HttpMethod.Get)request.Content=JsonContent.Create(body??new{},options:RoomCipher.JsonOptions);
-  using var response=await http.SendAsync(request);using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+  using var response=await Http.SendAsync(request);
+  JsonDocument result;
+  try{result=JsonDocument.Parse(await response.Content.ReadAsStringAsync());}
+  catch(JsonException){throw new InvalidOperationException($"账号服务暂时不可用（HTTP {(int)response.StatusCode}）。");}
+  using var json=result;
   if(!response.IsSuccessStatusCode)throw new InvalidOperationException(json.RootElement.TryGetProperty("error",out var error)?error.GetString():"账号服务暂时不可用");
   return json.RootElement.Clone();
  }
+ private HttpRequestMessage NewRequest(HttpMethod method,string route)
+ {
+  var request=new HttpRequestMessage(method,origin+route);
+  request.Headers.Add("X-VoiceBridge-Client","desktop");
+  return request;
+ }
  public async Task<bool> RestoreAsync()
  {
-  if(Session is null)return false;await gate.WaitAsync();try{if(Session is not {} current)return false;long revision=Volatile.Read(ref identityRevision);using var request=new HttpRequestMessage(HttpMethod.Post,"/api/auth/refresh"){Content=JsonContent.Create(new{})};request.Headers.Authorization=new("Bearer",current.Token);using var response=await http.SendAsync(request);if(revision!=Volatile.Read(ref identityRevision)||Session?.Token!=current.Token)return Session is not null;if(response.StatusCode==System.Net.HttpStatusCode.Unauthorized){Interlocked.Increment(ref identityRevision);Session=null;Save();return false;}response.EnsureSuccessStatusCode();var restored=await response.Content.ReadFromJsonAsync<AccountSession>(RoomCipher.JsonOptions);if(revision!=Volatile.Read(ref identityRevision)||Session?.Token!=current.Token)return Session is not null;if(restored is null)return false;Session=restored;Save();return true;}catch(HttpRequestException){return false;}catch(TaskCanceledException){return false;}catch(JsonException){return false;}finally{gate.Release();}
+  RestoreUnavailable=false;if(Session is null)return false;await gate.WaitAsync();try{if(Session is not {} current)return false;long revision=Volatile.Read(ref identityRevision);using var request=NewRequest(HttpMethod.Post,"/api/auth/refresh");request.Content=JsonContent.Create(new{});request.Headers.Authorization=new("Bearer",current.Token);using var response=await Http.SendAsync(request);if(revision!=Volatile.Read(ref identityRevision)||Session?.Token!=current.Token)return Session is not null;if(response.StatusCode==System.Net.HttpStatusCode.Unauthorized){Interlocked.Increment(ref identityRevision);Session=null;Save();return false;}response.EnsureSuccessStatusCode();var restored=await response.Content.ReadFromJsonAsync<AccountSession>(RoomCipher.JsonOptions);if(revision!=Volatile.Read(ref identityRevision)||Session?.Token!=current.Token)return Session is not null;if(restored is null)return false;Session=restored;Save();return true;}catch(Exception ex) when(ex is HttpRequestException or OperationCanceledException or JsonException){RestoreUnavailable=Session is not null;return false;}finally{gate.Release();}
  }
  public async Task SignInAsync(string address,string password){long revision=Interlocked.Increment(ref identityRevision);var data=await RequestAsync("/api/auth/login",new{address,password},authenticated:false);if(revision!=Volatile.Read(ref identityRevision))return;Session=data.Deserialize<AccountSession>(RoomCipher.JsonOptions);Save();}
  public async Task<string> VerifyAsync(string address,string code,string purpose){var data=await RequestAsync("/api/auth/verify",new{address,code,purpose},authenticated:false);return data.GetProperty("verificationToken").GetString()!;}
  public async Task RegisterAsync(string verificationToken,string password,string nickname){long revision=Interlocked.Increment(ref identityRevision);var data=await RequestAsync("/api/auth/register",new{verificationToken,password,nickname},authenticated:false);if(revision!=Volatile.Read(ref identityRevision))return;Session=data.Deserialize<AccountSession>(RoomCipher.JsonOptions);Save();}
  public async Task UpdateProfileAsync(string nickname){var selected=Session;long revision=Interlocked.Increment(ref identityRevision);var data=await RequestAsync("/api/me",new{nickname},HttpMethod.Patch);if(Session is {} current&&current.Token==selected?.Token&&revision==Volatile.Read(ref identityRevision)){Session=current with{User=data.GetProperty("user").Deserialize<AccountProfile>(RoomCipher.JsonOptions)!};Save();}}
  public async Task UploadAvatarAsync(byte[] png){var selected=Session;long revision=Interlocked.Increment(ref identityRevision);var data=await RequestAsync("/api/me/avatar",new{png=Convert.ToBase64String(png)});if(Session is {} current&&current.Token==selected?.Token&&revision==Volatile.Read(ref identityRevision)){Session=current with{User=data.GetProperty("user").Deserialize<AccountProfile>(RoomCipher.JsonOptions)!};Save();}}
- public async Task LogoutAsync(){var selected=Session;Interlocked.Increment(ref identityRevision);Session=null;Save();if(selected is null)return;try{using var request=new HttpRequestMessage(HttpMethod.Post,"/api/auth/logout"){Content=JsonContent.Create(new{})};request.Headers.Authorization=new("Bearer",selected.Token);using var response=await http.SendAsync(request);response.EnsureSuccessStatusCode();}catch(HttpRequestException){}catch(TaskCanceledException){}}
+ public async Task LogoutAsync(){var selected=Session;Interlocked.Increment(ref identityRevision);Session=null;Save();if(selected is null)return;try{using var request=NewRequest(HttpMethod.Post,"/api/auth/logout");request.Content=JsonContent.Create(new{});request.Headers.Authorization=new("Bearer",selected.Token);using var response=await Http.SendAsync(request);response.EnsureSuccessStatusCode();}catch(HttpRequestException){}catch(TaskCanceledException){}}
  public async Task<string> DesktopTicketAsync(RoomClient room){var result=await RequestAsync("/api/auth/desktop-ticket",new{roomId=room.Invite.RoomId,memberId=room.MemberId});return result.GetProperty("ticket").GetString()!;}
 }
 // Current-user Windows DPAPI; no plaintext password or reusable credential in preferences.json.

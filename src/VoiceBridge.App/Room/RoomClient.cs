@@ -27,7 +27,8 @@ public sealed class RoomClient : IAsyncDisposable
     private readonly Func<string,string?> authorization;
     private readonly Func<IRoomAudio, Task> startAudio;
     private Task? sessionLoop, stateLoop;
-    private string? writer, connectionId, resumeToken;
+    private string? writer, connectionId, resumeToken,transfer;
+    private bool transferredMicrophone;
     private RoomCipher? cipher;
     private long stateSequence, controlSequence = -1, appliedRevision, configurationRevision, lastReceived, lastPing, lastPong;
     private readonly TaskCompletionSource joined = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -51,32 +52,43 @@ public sealed class RoomClient : IAsyncDisposable
     public bool SessionActive => running && !disposed && !stop.IsCancellationRequested;
     public event Action? Changed;
     public RoomClient(ProfileStore? profileStore = null, Func<DesktopAudio, Task>? audioStart = null, Func<Action<byte,byte[]>, IRoomAudio>? audioFactory = null, Func<string,string?>? authentication = null)
-    { authorization=authentication??(origin=>origin==RoomService.DefaultOrigin?AccountClient.Current.Bearer:null);profile = profileStore ?? new(); startAudio = audioStart is null ? engine => engine.StartAsync() : engine => audioStart((DesktopAudio)engine); Audio = audioFactory?.Invoke(PublishAudio) ?? new DesktopAudio(PublishAudio); }
+    { authorization=authentication??(origin=>origin==RoomService.DefaultOrigin?AccountClient.Current.Bearer:null);profile = profileStore ?? AppRelease.Profiles(); startAudio = audioStart is null ? engine => engine.StartAsync() : engine => audioStart((DesktopAudio)engine); Audio = audioFactory?.Invoke(PublishAudio) ?? new DesktopAudio(PublishAudio); }
     public async Task CreateAsync(string name, string? roomName = null, bool publicRoom = false)
     {
         string origin = RoomService.DefaultOrigin;
-        using var client = new HttpClient { BaseAddress = new Uri(origin), Timeout = TimeSpan.FromSeconds(15) };
-        using var health = JsonDocument.Parse(await client.GetStringAsync("/health", stop.Token));
+        var client = ConnectionRoute.For(origin);
+        using var health = JsonDocument.Parse(await client.GetStringAsync(origin+"/health", stop.Token));
         if (!health.RootElement.TryGetProperty("protocol", out var version) || version.GetInt32() < 3) throw new InvalidOperationException("中继尚未升级到新版音乐房间。");
-        client.DefaultRequestHeaders.Add("X-VoiceBridge-Client", "0.14.0");
-        if(authorization(origin) is {} bearer)client.DefaultRequestHeaders.Authorization=new("Bearer",bearer);
         byte[] rootKey = RandomNumberGenerator.GetBytes(32);
-        using var created = await client.PostAsync("/api/rooms", new StringContent(JsonSerializer.Serialize(new { name = roomName ?? name + "的房间", @public = publicRoom, publicKey = publicRoom ? Convert.ToHexString(rootKey).ToLowerInvariant() : null }), Encoding.UTF8, "application/json"), stop.Token);
+        using var request = new HttpRequestMessage(HttpMethod.Post,origin+"/api/rooms")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new { name = roomName ?? name + "的房间", @public = publicRoom, publicKey = publicRoom ? Convert.ToHexString(rootKey).ToLowerInvariant() : null }), Encoding.UTF8, "application/json")
+        };
+        request.Headers.Add("X-VoiceBridge-Client",AppRelease.Version);
+        if(authorization(origin) is {} bearer)request.Headers.Authorization=new("Bearer",bearer);
+        using var created = await client.SendAsync(request,stop.Token);
         if ((int)created.StatusCode == 429) throw new InvalidOperationException("当前房间已满或建房过于频繁，请稍后重试。");
         created.EnsureSuccessStatusCode();
         using var json = JsonDocument.Parse(await created.Content.ReadAsStringAsync(stop.Token)); var root = json.RootElement;
         Invite = new(origin, root.GetProperty("id").GetString()!, root.GetProperty("listenToken").GetString()!, rootKey, publicRoom); writer = root.GetProperty("writeToken").GetString();
         await JoinAsync(Invite, name);
     }
-    public async Task JoinAsync(RoomInvite invite, string name, string? hostToken = null)
+    public async Task JoinAsync(RoomInvite invite, string name, string? hostToken = null, string? transferTicket = null)
     {
         if (hostToken is not null) writer = hostToken;
         Invite = invite; Name = ProfileSettings.CleanName(name); if (Name.Length == 0) Name = "朋友";
         profile.Save(profile.Read() with { Nickname = Name });
+        transfer=transferTicket;
+        if(transferTicket is not null){
+            if(Audio is DesktopAudio desktop)desktop.StartMuted=true;
+            await startAudio(Audio);
+        }
         cipher = new(invite.Key, invite.RoomId); Status = "正在连接音乐房间…"; running = true;
         sessionLoop = Task.Run(SessionLoopAsync);
         await joined.Task.WaitAsync(TimeSpan.FromSeconds(20), stop.Token);
-        await startAudio(Audio); Audio.SetNetworkConnected(Connected); SendFlags();
+        if(transferTicket is null)await startAudio(Audio);
+        else if(transferredMicrophone)await Audio.ApplyAsync(Audio.Options with{Microphone=true,Sharing=false});
+        Audio.SetNetworkConnected(Connected); SendFlags();
         stateLoop = Task.Run(StateLoopAsync); Status = "已连接"; Changed?.Invoke();
     }
     public Task UpdateOptionsAsync(AudioOptions next)=>UpdateOptionsAsync(_=>next,true);
@@ -126,6 +138,7 @@ public sealed class RoomClient : IAsyncDisposable
             {
                 using var transport = new ClientWebSocket(); using var sessionStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 socket = transport; transport.Options.SetRequestHeader("Origin", Invite.Origin);
+                if(ConnectionRoute.ProxyFor(Invite.Origin) is {} proxy)transport.Options.Proxy=proxy;
                 if(authorization(Invite.Origin) is {} bearer)transport.Options.SetRequestHeader("Authorization","Bearer "+bearer); transport.Options.KeepAliveInterval = TimeSpan.FromSeconds(15); transport.Options.CollectHttpResponseDetails = true;
                 try
                 {
@@ -135,7 +148,9 @@ public sealed class RoomClient : IAsyncDisposable
                     await transport.ConnectAsync(new Uri(wsOrigin + $"/api/rooms/{Invite.RoomId}/voice"), sessionStop.Token).WaitAsync(TimeSpan.FromSeconds(12), stop.Token);
                     object request = MemberId.Length > 0 && resumeToken is not null
                         ? new { type = "join", version = 4, role = "desktop", token = Invite.Token, resume = new { memberId = MemberId, token = resumeToken } }
-                        : new { type = "join", version = 4, role = "desktop", token = Invite.Token, name = Name, hostToken = writer, canResume = true, nativeControls = true };
+                        : transfer is {} ticket
+                            ? new { type = "join", version = 4, role = "desktop", transfer = ticket }
+                            : new { type = "join", version = 4, role = "desktop", token = Invite.Token, name = Name, hostToken = writer, canResume = true, nativeControls = true };
                     await SendAsync(transport, JsonSerializer.SerializeToUtf8Bytes(request, RoomCipher.JsonOptions), false, sessionStop.Token);
                     var welcomed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     var receive = ReceiveLoopAsync(transport, welcomed, sessionStop.Token); var send = SendLoopAsync(transport, sessionStop.Token);
@@ -156,8 +171,8 @@ public sealed class RoomClient : IAsyncDisposable
                     if (transport.HttpStatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound) { Status = "房间已关闭或邀请失效"; joined.TrySetException(ex); break; }
                     if (ex is RoomDisconnected expired && expired.Code == 4010)
                     { MemberId = ""; resumeToken = null; sequences[0] = sequences[1] = 0; seenRoster = false; connectionId = null; if (Invite.Public) { try { Invite = await LobbyClient.ResolveAsync(Invite.RoomId, stop.Token, Invite.Origin); } catch (Exception failure) when (failure is InvalidOperationException or HttpRequestException) { Status = failure.Message; break; } } continue; }
-                    if (ex is RoomDisconnected terminal && terminal.Code is 1000 or 4001 or 4003 or 4004 or 4009 or 4011 or 4012)
-                    { Status = terminal.Code == 4012 ? "此账号已在另一窗口或设备加入该房间" : terminal.Code == 4009 ? "房间已满，最多 8 人" : terminal.Code == 4010 ? "重连保留时间已结束，请重新加入房间" : "房间已结束或连接权限失效，请重新加入"; joined.TrySetException(terminal.Code == 4012 ? new InvalidOperationException(Status) : ex); break; }
+                    if (ex is RoomDisconnected terminal && terminal.Code is 1000 or 4001 or 4003 or 4004 or 4009 or 4011 or 4012 or 4013)
+                    { Status = terminal.Code == 4013 ? "接管邀请已过期或账号不同，请从网页重新打开软件。" : terminal.Code == 4012 ? "此账号已在另一窗口或设备加入该房间" : terminal.Code == 4009 ? "房间已满，最多 8 人" : terminal.Code == 4010 ? "重连保留时间已结束，请重新加入房间" : "房间已结束或连接权限失效，请重新加入"; joined.TrySetException(terminal.Code is 4012 or 4013 ? new InvalidOperationException(Status) : ex); break; }
                     if (!joined.Task.IsCompletedSuccessfully) { Status = "无法连接房间：" + ex.Message; joined.TrySetException(ex); break; }
                     recoveryStarted = recoveryStarted == 0 ? Environment.TickCount64 : recoveryStarted;
                     Status = "网络波动，正在自动重连… 音频上行已暂停"; Changed?.Invoke();
@@ -215,6 +230,13 @@ public sealed class RoomClient : IAsyncDisposable
             {
                 case "welcome":
                     MemberId = root.GetProperty("id").GetString()!; ControlToken = root.GetProperty("controlToken").GetString()!;
+                    if(root.TryGetProperty("transferred",out var moved)&&moved.GetBoolean())
+                    {
+                        transfer=null;
+                        transferredMicrophone=root.TryGetProperty("microphone",out var previousMic)&&previousMic.GetBoolean();
+                        var previous=root.GetProperty("lastSequences");
+                        for(var lane=0;lane<sequences.Length;lane++)sequences[lane]=checked((uint)(previous[lane].GetInt64()+1));
+                    }
                     if (root.TryGetProperty("resumeToken", out var resume) && resume.ValueKind == JsonValueKind.String) resumeToken = resume.GetString();
                     if (root.TryGetProperty("resumed", out var resumed) && resumed.GetBoolean())
                     {
@@ -283,6 +305,8 @@ public sealed class RoomClient : IAsyncDisposable
         }
         SendFlags(); Changed?.Invoke();
     }
+    internal Task ChangeMemberGainsAsync(JsonElement gains)=>UpdateOptionsAsync(options=>ApplyGains(options,gains));
+
     private AudioOptions ApplyGains(AudioOptions options,JsonElement values)
     {
         static float ReadGain(JsonElement scope,string name,float fallback,float maximum)
@@ -319,7 +343,7 @@ public sealed class RoomClient : IAsyncDisposable
                 if (Connected && connectionId is { } connection)
                 {
                     var inventory = Audio.Inventory;
-                    Queue(cipher!.SealControl(MemberId, connection, stateSequence++, new { options = Audio.Options, noiseSuppressionAvailable = true, clientVersion = "0.14.0", gainPatches = true, nativeControls = true, configurationRevision = ConfigurationRevision, controlNotice = ControlNotice, microphoneReady = Audio.MicrophoneReady, outputReady = Audio.OutputReady, microphones = inventory.Microphones, outputs = inventory.Outputs, sources = inventory.Sources.Select(s => new { s.Id, s.Name, s.Active }), status = Audio.Status, microphonePeak = Audio.MicrophonePeak, talking = Audio.Talking, streams = Audio.Mix.Statistics(), speakerPeak = Audio.Mix.Peak, appliedRevision, nativePlayback = true }, true));
+                    Queue(cipher!.SealControl(MemberId, connection, stateSequence++, new { options = Audio.Options, noiseSuppressionAvailable = true, clientVersion = AppRelease.Version, programCapture = OperatingSystem.IsWindowsVersionAtLeast(10,0,20348), gainPatches = true, nativeControls = true, configurationRevision = ConfigurationRevision, controlNotice = ControlNotice, microphoneReady = Audio.MicrophoneReady, outputReady = Audio.OutputReady, microphones = inventory.Microphones, outputs = inventory.Outputs, sources = inventory.Sources.Select(s => new { s.Id, s.Name, s.Active }), status = Audio.Status, microphonePeak = Audio.MicrophonePeak, talking = Audio.Talking, streams = Audio.Mix.Statistics(), speakerPeak = Audio.Mix.Peak, appliedRevision, nativePlayback = true }, true));
                 }
                 await Task.Delay(500, stop.Token);
             }

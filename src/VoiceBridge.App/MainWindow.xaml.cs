@@ -28,12 +28,13 @@ public partial class MainWindow : Window
     private DateTime nextLobby = DateTime.MinValue, nextUpdate = DateTime.MinValue;
     private NativeTray? tray;
     private ScreenWindow? screenWindow;
+    private RoomMediaPane? mediaPane;
     private float previousSpeakerGain=100;
     private bool signingIn;private string? pendingInvite;
     private readonly AccountClient account;
     public MainWindow(ProfileStore? settings = null,AccountClient? accountClient=null)
     {
-        account=accountClient??AccountClient.Current;profile = settings ?? new(); InitializeComponent();WindowAppearance.Apply(this);CloseToTrayCheck.IsChecked=profile.Read().CloseToTray; NicknameBox.Text = profile.Read().Nickname; MemberList.ItemsSource = memberRows;
+        account=accountClient??AccountClient.Current;profile = settings ?? AppRelease.Profiles(); InitializeComponent();Title="VoiceBridge "+AppRelease.Version+" · 游戏连麦";VersionText.Text=AppRelease.Version;WindowAppearance.Apply(this);CloseToTrayCheck.IsChecked=profile.Read().CloseToTray; NicknameBox.Text = profile.Read().Nickname; MemberList.ItemsSource = memberRows;
         updates = new(() => room?.SessionActive == true || busy);
         updates.Changed += () => Dispatcher.BeginInvoke(() => { UpdateButton.Content = updates.Label; UpdateNotes.Text = updates.Notes; UpdateButton.IsEnabled = !updates.Busy; });
         gainTimer.Tick += FlushGains;
@@ -45,11 +46,13 @@ public partial class MainWindow : Window
             if (room is not null && !room.SessionActive && !busy) { string reason = room.Status; await LeaveAsync(false); StatusText.Text = reason; }
             RefreshRoom();
             if (IsVisible && WindowState != WindowState.Minimized && LobbyView.Visibility == Visibility.Visible && DateTime.UtcNow >= nextLobby) { nextLobby = DateTime.UtcNow.AddSeconds(10); _ = RefreshLobbyAsync(); }
+            if(!busy&&!signingIn&&!updates.Busy&&account.User is not null&&pendingInvite is {} waiting)
+            {pendingInvite=null;await JoinTargetAsync(waiting);}
             if (DateTime.UtcNow >= nextUpdate) { nextUpdate = DateTime.UtcNow.AddHours(6); _ = updates.CheckAsync();if(account.User is not null)_=account.RestoreAsync(); }
         };
         timer.Start(); RefreshRoom();
         account.Changed+=()=>Dispatcher.BeginInvoke(()=>{if(account.User is {} user){NicknameBox.Text=user.Nickname;AccountButton.Content="个人资料 · "+user.Nickname;profile.Save(profile.Read() with{Nickname=user.Nickname});}else{AccountButton.Content="登录 / 注册";if(room is not null)_=LeaveAsync(false);}});
-        if(settings is null)Loaded+=async(_,_)=>{signingIn=true;try{if(await account.RestoreAsync()){NicknameBox.Text=account.User!.Nickname;AccountButton.Content="个人资料 · "+account.User.Nickname;}else new AccountWindow(accountClient:account){Owner=this}.ShowDialog();}finally{signingIn=false;}if(account.User is not null&&pendingInvite is {} invitation){pendingInvite=null;await JoinTargetAsync(invitation);}};
+        if(settings is null)Loaded+=async(_,_)=>{signingIn=true;try{if(await account.RestoreAsync()){NicknameBox.Text=account.User!.Nickname;AccountButton.Content="个人资料 · "+account.User.Nickname;}else if(!account.RestoreUnavailable)new AccountWindow(accountClient:account){Owner=this}.ShowDialog();else StatusText.Text="暂时无法恢复登录。已保留会话，可在登录窗口检查连接。";}finally{signingIn=false;}if(account.User is not null&&pendingInvite is {} invitation){pendingInvite=null;await JoinTargetAsync(invitation);}};
     }
     public async Task EnterAccountFixtureAsync(RoomInvite invite)
     {
@@ -68,7 +71,7 @@ public partial class MainWindow : Window
         await candidate.JoinAsync(invite,"合成麦克风 · 无设备采集",data.GetProperty("writeToken").GetString());room=candidate;ShowRoom();StatusText.Text="合成验证：没有读取麦克风、屏幕或播放器";
     }
     public async Task ReceiveLinkAsync(string link)
-    { RestoreWindow();InviteBox.Text=link;if(signingIn){pendingInvite=link;StatusText.Text="邀请已保留，登录后继续加入。";return;} if (busy || updates.Busy) { InviteBox.Text = link; StatusText.Text = "先完成当前操作，再加入邀请的房间。"; return; } await JoinTargetAsync(link); }
+    { RestoreWindow();InviteBox.Text=link;if(signingIn){pendingInvite=link;StatusText.Text="邀请已保留，登录后继续加入。";return;} if (busy || updates.Busy) { pendingInvite=link;StatusText.Text="邀请已保留，当前操作完成后自动加入。";return; } await JoinTargetAsync(link); }
     public void RestoreWindow() { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
     private async Task<bool> PrepareSwitchAsync()
     {
@@ -81,7 +84,7 @@ public partial class MainWindow : Window
         if (busy || updates.Busy || !EnsureAccount() || !await PrepareSwitchAsync()) return;
         SaveNickname(); busy=true; SubmitCreateButton.IsEnabled=false; var candidate=new RoomClient(profile,authentication:origin=>origin==account.Origin?account.Bearer:null);
         try { StatusText.Text="正在进入房间…";await connect(candidate,profile.Read().Nickname);room=candidate;rosterSignature="";ShowRoom();CloseDrawer(); }
-        catch(Exception ex){await candidate.DisposeAsync();StatusText.Text="没有进入房间："+ex.GetBaseException().Message;}
+        catch(Exception ex){await candidate.DisposeAsync();StatusText.Text="没有进入房间："+ConnectionRoute.Describe(ex,RoomService.DefaultOrigin,ConnectionRoute.Direct);}
         finally{busy=false;SubmitCreateButton.IsEnabled=true;RefreshRoom();}
     }
     private void SaveNickname()
@@ -97,7 +100,22 @@ public partial class MainWindow : Window
     private void Search_Changed(object sender,TextChangedEventArgs e)=>FilterRooms();
     private async void Refresh_Click(object sender,RoutedEventArgs e)=>await RefreshLobbyAsync();
     private void Lobby_Click(object sender,RoutedEventArgs e){LobbyView.Visibility=Visibility.Visible;RoomView.Visibility=Visibility.Collapsed;ViewTitle.Text="房间大厅";ViewHint.Text="找个房间，和朋友开黑。";_ = RefreshLobbyAsync();}
-    private void ShowRoom(){LobbyView.Visibility=Visibility.Collapsed;RoomView.Visibility=Visibility.Visible;RefreshRoom();}
+    private void ShowRoom()
+    {
+        LobbyView.Visibility=Visibility.Collapsed;RoomView.Visibility=Visibility.Visible;
+        if(mediaPane is null&&room is {} current&&account.User is not null&&current.Invite.Origin==account.Origin)
+        {
+            var pane=new RoomMediaPane(current,account);
+            pane.AvailabilityChanged+=available=>{
+                if(!ReferenceEquals(mediaPane,pane))return;
+                NativeMembers.Visibility=available?Visibility.Collapsed:Visibility.Visible;
+                pane.Opacity=available?1:0;pane.IsHitTestVisible=available;
+            };
+            mediaPane=pane;pane.Opacity=0;pane.IsHitTestVisible=false;
+            MemberViewport.Children.Insert(0,pane);
+        }
+        RefreshRoom();
+    }
     private void Current_Click(object sender,RoutedEventArgs e){if(room is not null)ShowRoom();}
     private void Create_Click(object sender,RoutedEventArgs e){if(!EnsureAccount())return;RoomNameBox.Text=profile.Read().Nickname+"的房间";PublicRoomCheck.IsChecked=false;OpenDrawer(CreatePanel);}
     private async void SubmitCreate_Click(object sender,RoutedEventArgs e)
@@ -106,11 +124,18 @@ public partial class MainWindow : Window
     private async void Join_Click(object sender,RoutedEventArgs e)=>await JoinTargetAsync(InviteBox.Text);
     private async Task JoinTargetAsync(string target)
     {
-        try{if(!EnsureAccount())return;target=LobbyClient.Normalize(target);var id=LobbyClient.PublicId(target);RoomInvite invite=id is not null?await LobbyClient.ResolveAsync(id):RoomInvite.Parse(target);if(invite.Origin!=RoomService.DefaultOrigin)throw new ArgumentException("请使用 VoiceBridge 网站的房间邀请。");await ConnectAsync((client,name)=>client.JoinAsync(invite,name));}
-        catch(Exception ex){StatusText.Text=ex.GetBaseException().Message;}
+        try
+        {
+            var request=RoomTarget.Parse(target);
+            if(room?.SessionActive==true&&room.Invite.RoomId==request.RoomId){ShowRoom();return;}
+            if(!EnsureAccount()){pendingInvite=target;return;}
+            var invite=request.Invite??await LobbyClient.ResolveAsync(request.RoomId);
+            await ConnectAsync((client,name)=>client.JoinAsync(invite,name,transferTicket:request.Transfer));
+        }
+        catch(Exception ex){StatusText.Text=ConnectionRoute.Describe(ex,RoomService.DefaultOrigin,ConnectionRoute.Direct);}
     }
     private async Task LeaveAsync(bool applyUpdate=true)
-    {if(room is not {} current)return;room=null;gainTimer.Stop();pendingGains.Clear();screenWindow?.Close();screenWindow=null;await current.DisposeAsync();memberRows.Clear();rosterSignature="";RefreshRoom();Lobby_Click(this,new());if(applyUpdate)await updates.AfterLeavingAsync();}
+    {if(room is not {} current)return;room=null;gainTimer.Stop();pendingGains.Clear();if(mediaPane is {} pane){mediaPane=null;MemberViewport.Children.Remove(pane);pane.Dispose();}NativeMembers.Visibility=Visibility.Visible;screenWindow?.Close();screenWindow=null;await current.DisposeAsync();memberRows.Clear();rosterSignature="";RefreshRoom();Lobby_Click(this,new());if(applyUpdate)await updates.AfterLeavingAsync();}
     private async void Leave_Click(object sender,RoutedEventArgs e)=>await LeaveAsync();
     private async Task ApplyAsync(Func<AudioOptions,AudioOptions> change,bool priorityMute=false)
     {if(syncing||room is null)return;try{await room.UpdateOptionsAsync(change,priorityMute);RefreshRoom();}catch(OperationCanceledException){}catch(Exception ex){StatusText.Text=ex.GetBaseException().Message;}}
@@ -154,8 +179,8 @@ public partial class MainWindow : Window
     private async void ChangeMemberGain(string id,byte kind,float value)
     {await ApplyAsync(options=>{var voice=new Dictionary<string,float>(options.MemberVoice);var music=new Dictionary<string,float>(options.MemberMusic);if(kind==0)voice[id]=value;else music[id]=value;return options with{MemberVoice=voice,MemberMusic=music};});}
     private void Copy_Click(object sender,RoutedEventArgs e){if(room is not null){Clipboard.SetText(room.Invite.Link);StatusText.Text="房间邀请已复制。";}}
-    private void Open_Click(object sender,RoutedEventArgs e){if(room?.Connected!=true)return;if(screenWindow is null){screenWindow=new ScreenWindow(room,account){Owner=this};screenWindow.Closed+=(_,_)=>screenWindow=null;screenWindow.Show();}else screenWindow.Activate();}
-    private void BrowserRoom_Click(object sender,RoutedEventArgs e){if(room?.Connected==true)Process.Start(new ProcessStartInfo(room.ControllerLink){UseShellExecute=true});}
+    private void Open_Click(object sender,RoutedEventArgs e){if(room?.Connected!=true)return;if(mediaPane?.Ready==true){mediaPane.ToggleScreen();return;}if(screenWindow is null){screenWindow=new ScreenWindow(room,account){Owner=this};screenWindow.Closed+=(_,_)=>screenWindow=null;screenWindow.Show();}else screenWindow.Activate();}
+    private void BrowserRoom_Click(object sender,RoutedEventArgs e){if(room?.Connected==true)Process.Start(new ProcessStartInfo(room.ControllerLink+(mediaPane?.Ready==true?".controls":"")){UseShellExecute=true});}
     private bool EnsureAccount(){if(signingIn){StatusText.Text="先完成登录，邀请会保留。";return false;}if(account.User is not null)return true;signingIn=true;try{return new AccountWindow(accountClient:account){Owner=this}.ShowDialog()==true;}finally{signingIn=false;}}
     private async void Account_Click(object sender,RoutedEventArgs e){new AccountWindow(account.User is not null,account){Owner=this}.ShowDialog();if(account.User is null&&room is not null)await LeaveAsync();else if(account.User is not null&&pendingInvite is {} invitation){pendingInvite=null;await JoinTargetAsync(invitation);}}
     private void CloseChoice_Changed(object sender,RoutedEventArgs e){if(CloseToTrayCheck is not null)profile?.Save(profile.Read() with{CloseToTray=CloseToTrayCheck.IsChecked==true});}
@@ -178,7 +203,7 @@ public partial class MainWindow : Window
         bool active=room?.SessionActive==true;MicButton.IsEnabled=SpeakerButton.IsEnabled=LeaveButton.IsEnabled=CopyButton.IsEnabled=CurrentRoomButton.IsEnabled=OpenButton.IsEnabled=active;
         if(room is null){ConnectionText.Text="还没有加入房间";MicButton.Content="麦克风：关";ToggleStyle(MicButton,false);ManageButton.Visibility=Visibility.Collapsed;return;}
         if(!NicknameBox.IsKeyboardFocusWithin&&room.Name!=NicknameBox.Text)NicknameBox.Text=room.Name;
-        var audio=room.Audio;var options=audio.Options;
+        mediaPane?.Refresh();var audio=room.Audio;var options=audio.Options;
         ConnectionText.Text=room.Connected?((!options.Microphone||audio.MicrophoneReady)?"已连接":"已连接，麦克风设备待恢复"):"正在恢复连接";
         if(RoomView.Visibility==Visibility.Visible){ViewTitle.Text=room.Room?.Name??"音乐房间";ViewHint.Text=(room.Room?.Public==true?"公开房间":"邀请房间")+"，"+room.Members.Length+" / 8 人";}
         StatusText.Text=room.Connected?audio.Status:room.Status;tray?.SetTip(ConnectionText.Text+"，麦克风"+(options.Microphone?"开":"关"));

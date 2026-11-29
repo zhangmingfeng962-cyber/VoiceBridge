@@ -14,3 +14,14 @@
 #lobby{scroll-margin-top:18px}
 #lobbyTitle{font-size:clamp(23px,3vw,32px)}
 @media(max-width:700px){.homeHero{min-height:240px}.homeHeroContent p{max-width:18em}}
+
+.frontPage{display:flex;min-height:100svh;flex-direction:column;isolation:isolate}
+.frontPage header,.frontPage footer{width:100%;margin-inline:auto}
+.frontPage .homeDots{position:fixed;inset:0;mask-image:none;opacity:.72;pointer-events:none;background:radial-gradient(circle,#408b9d 1px,transparent 1.4px) center/17px 17px}
+.frontPage .homeDots.dotFieldReady{background:none}
+.frontPage .frontMain{width:100%;flex:1;display:grid;align-items:center;margin-top:0}
+.frontPage .homeHero{min-height:initial;overflow:visible;background:none;border:0;margin:0;padding:32px 0}
+.frontPage .homeHeroContent{padding:24px clamp(0px,4vw,36px);background:linear-gradient(90deg,#000c,transparent 90%)}
+.frontPage footer{align-items:center;justify-content:space-between;margin-block:0;padding-block:20px}
+.frontPage footer a{margin-inline-start:auto}
+.lobbyPage{margin-top:clamp(24px,5vw,60px);padding-bottom:28px}

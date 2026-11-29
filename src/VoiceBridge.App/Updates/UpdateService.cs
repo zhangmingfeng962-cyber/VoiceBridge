@@ -3,7 +3,7 @@ using VoiceBridge.App.Room;
 namespace VoiceBridge.App.Updates;
 public sealed class UpdateService(Func<bool> inRoom, UpdateManager? updateManager = null)
 {
-    private readonly UpdateManager manager = updateManager ?? new(new SignedWebSource(new Uri(RoomService.DefaultOrigin + "/updates/"), SignedWebSource.ReadPublicKey()), new UpdateOptions { ExplicitChannel = "win-x64" });
+    private readonly UpdateManager manager = updateManager ?? new(new SignedWebSource(new Uri(RoomService.DefaultOrigin + "/updates/"), SignedWebSource.ReadPublicKey()), new UpdateOptions { ExplicitChannel = AppRelease.UpdateChannel });
     private UpdateInfo? update;
     public string Notes => update?.TargetFullRelease.NotesMarkdown ?? "";
     public bool Available => update is not null;

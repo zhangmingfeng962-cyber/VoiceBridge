@@ -1,0 +1,47 @@
+name: Package an approved VoiceBridge version
+on:
+  workflow_dispatch:
+    inputs:
+      candidate-run:
+        required: true
+        type: string
+      approved-beta:
+        required: true
+        type: string
+      payload-sha256:
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  approved-production-package:
+    if: github.actor == github.repository_owner
+    runs-on: windows-latest
+    environment: production
+    timeout-minutes: 15
+    env:
+      APPROVED_BETA: ${{ inputs.approved-beta }}
+      APPROVED_HASH: ${{ inputs.payload-sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/download-artifact@v4
+        with:
+          name: VoiceBridge-0.15.0-reviewed-payload
+          run-id: ${{ inputs.candidate-run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts/reviewed
+      - name: Verify and repackage the approved binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if($env:APPROVED_BETA -notmatch '^0\.15\.0-beta\.[1-9]\d*$'){throw 'Explicit Beta version required'}
+          & scripts/Build-Installer.ps1 -Channel Stable -Version 0.15.0 -PayloadDirectory artifacts/reviewed -ApprovedPayloadSha256 $env:APPROVED_HASH
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoiceBridge-0.15.0-approved-production
+          path: artifacts/installer/

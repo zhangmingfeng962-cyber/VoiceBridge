@@ -1,4 +1,7 @@
-# VoiceBridge 0.14.0 · 游戏连麦与音乐房间
+# VoiceBridge 0.15.0-beta.1 · 游戏连麦与音乐房间
+
+[测试网站](https://preview.voicebridge-room.cn/) · [正式网站](https://voicebridge-room.cn/) · [本次验收与发布顺序](docs/PREVIEW-0.15.0.md)
+
 
 [官网](https://voicebridge-room.cn/) · [下载 Windows 安装版](https://voicebridge-room.cn/downloads/VoiceBridgeSetup.exe) · [GitHub Release](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/tag/v0.14.0)
 
