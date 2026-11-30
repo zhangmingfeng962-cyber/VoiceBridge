@@ -10,7 +10,7 @@ const hex=(value,n)=>typeof value==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').te
 if(process.platform!=='linux'||process.getuid?.()!==0||!hex(commit,40)||!hex(manifestHash,64)||
    !hex(inviteHash,64)||typeof feedSignature!=='string'||!/^[A-Za-z0-9+/=]{80,180}$/.test(feedSignature))
   throw Error('Use the verified preview deployment parameters on the existing ECS');
-const host='preview.voicebridge-room.cn',origin='https://'+host,publicIp='121.196.145.43',version='0.15.0-beta.2';
+const host='preview.voicebridge-room.cn',origin='https://'+host,publicIp='121.196.145.43',version='0.15.1-beta.1';
 const api='https://api.github.com/repos/zhangmingfeng962-cyber/VoiceBridge/';
 const node='/opt/voicebridge/runtime/node-v22.23.3-linux-x64/bin/node';
 const cache='/var/lib/voicebridge-preview-transfer',base='/opt/voicebridge-preview',accounts='/var/lib/voicebridge-preview/accounts';
@@ -48,7 +48,7 @@ if(manifest.version!==version||!hex(manifest.sourceCommit,40)||!hex(manifest.sha
   !Array.isArray(manifest.chunks)||!manifest.chunks.length||manifest.chunks.length>48||
   Object.keys(manifest.files||{}).sort().join('|')!==[...names].sort().join('|'))throw Error('Preview manifest schema invalid');
 for(const item of [...manifest.chunks,manifest.relay])
-  if(!hex(item.blob,40)||!hex(item.sha256,64)||!Number.isSafeInteger(item.bytes)||item.bytes<1||item.bytes>4194304)throw Error('Invalid blob declaration');
+  if(!hex(item.blob,40)||!hex(item.sha256,64)||!Number.isSafeInteger(item.bytes)||item.bytes<1||item.bytes>12*1024*1024)throw Error('Invalid blob declaration');
 for(const item of Object.values(manifest.files))
   if(!hex(item.sha256,64)||!Number.isSafeInteger(item.bytes)||item.bytes<1||item.bytes>95000000)throw Error('Invalid file declaration');
 if(manifest.chunks.reduce((n,item)=>n+item.bytes,0)!==manifest.bytes||manifest.bytes>175000000)throw Error('Invalid transfer size');

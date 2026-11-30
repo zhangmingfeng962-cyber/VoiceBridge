@@ -3,6 +3,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows;
+using System.Windows.Threading;
 namespace VoiceBridge.App;
 public partial class App : Application
 {
@@ -28,21 +29,28 @@ public partial class App : Application
     private void GlideOpened(object? sender,EventArgs e)
     {
         if(sender is not ComboBox combo||
-            combo.Template.FindName("GlideSurface",combo) is not Border popup||
+            combo.Template?.FindName("GlideSurface",combo) is not Border popup||
             combo.Template.FindName("GlideMarker",combo) is not Border marker||
-            marker.Parent is not Visual host||marker.RenderTransform is not TranslateTransform position)
+            marker.Parent is not UIElement host)
             return;
+
+        // WPF can freeze transforms declared in control templates.
+        var position=new TranslateTransform();
+        marker.RenderTransform=position;
+        marker.Visibility=Visibility.Collapsed;
+        DispatcherOperation? initialHighlight=null;
 
         void Move(ComboBoxItem? item,bool animate)
         {
-            if(item is null||item.ActualHeight<=0)return;
-            double target=item.TranslatePoint(new Point(),(UIElement)host).Y;
+            if(!combo.IsDropDownOpen||item is null||item.ActualHeight<=0||!host.IsAncestorOf(item))return;
+            double target=item.TranslatePoint(new Point(),host).Y;
+            double previous=position.Y;
+            marker.Visibility=Visibility.Visible;
             marker.Height=item.ActualHeight;
             position.BeginAnimation(TranslateTransform.YProperty,null);
-            double previous=position.Y;
             position.Y=target;
-            if(SystemParameters.ClientAreaAnimation&&animate)
-                position.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(previous,target,TimeSpan.FromMilliseconds(220)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}});
+            if(SystemParameters.ClientAreaAnimation&&animate&&previous!=target)
+                position.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(previous,target,TimeSpan.FromMilliseconds(220)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});
         }
         ComboBoxItem? hovered=null;
         void Hover(object sender,MouseEventArgs args)
@@ -58,12 +66,14 @@ public partial class App : Application
         }
         void Cleanup(object? sender,EventArgs args)
         {
-            combo.DropDownClosed-=Cleanup;popup.MouseMove-=Hover;popup.MouseLeave-=ClearTags;combo.PreviewKeyUp-=KeyMoved;
-            hovered=null;
+            initialHighlight?.Abort();
+            combo.DropDownClosed-=Cleanup;combo.Unloaded-=Cleanup;popup.MouseMove-=Hover;popup.MouseLeave-=ClearTags;combo.PreviewKeyUp-=KeyMoved;
+            position.BeginAnimation(TranslateTransform.YProperty,null);
+            popup.BeginAnimation(UIElement.OpacityProperty,null);
         }
-        popup.MouseMove+=Hover;popup.MouseLeave+=ClearTags;combo.PreviewKeyUp+=KeyMoved;combo.DropDownClosed+=Cleanup;
-        _=combo.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,()=>Move(combo.ItemContainerGenerator.ContainerFromIndex(Math.Max(0,combo.SelectedIndex)) as ComboBoxItem,false));
-        if(SystemParameters.ClientAreaAnimation)popup.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(180)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}});
+        popup.MouseMove+=Hover;popup.MouseLeave+=ClearTags;combo.PreviewKeyUp+=KeyMoved;combo.DropDownClosed+=Cleanup;combo.Unloaded+=Cleanup;
+        initialHighlight=combo.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>Move(combo.ItemContainerGenerator.ContainerFromIndex(Math.Max(0,combo.SelectedIndex)) as ComboBoxItem,false));
+        if(SystemParameters.ClientAreaAnimation)popup.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(180)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});
     }
 
     private void ButtonPress(object sender,System.Windows.Input.MouseButtonEventArgs e){if(sender is not System.Windows.Controls.Button b||!SystemParameters.ClientAreaAnimation||b.Name is "MicButton" or "MusicButton" or "NoiseButton" or "SpeakerButton")return;if(b.RenderTransform is not System.Windows.Media.ScaleTransform)b.RenderTransform=new System.Windows.Media.ScaleTransform(1,1);b.RenderTransformOrigin=new Point(.5,.5);var scale=(System.Windows.Media.ScaleTransform)b.RenderTransform;scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty,new System.Windows.Media.Animation.DoubleAnimation(.98,TimeSpan.FromMilliseconds(80)));scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty,new System.Windows.Media.Animation.DoubleAnimation(.98,TimeSpan.FromMilliseconds(80)));}

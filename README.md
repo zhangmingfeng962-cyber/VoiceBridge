@@ -1,6 +1,6 @@
-# VoiceBridge 0.15.0 · 游戏连麦与音乐房间
+# VoiceBridge 0.15.1 · 游戏连麦与音乐房间
 
-[官网](https://voicebridge-room.cn/) · [下载 Windows 安装版](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/download/v0.15.0/VoiceBridgeSetup.exe) · [GitHub Release](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/tag/v0.15.0)
+[官网](https://voicebridge-room.cn/) · [下载 Windows 安装版](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/download/v0.15.1/VoiceBridgeSetup.exe) · [GitHub Release](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/tag/v0.15.1)
 
 [测试网站](https://preview.voicebridge-room.cn/) · [测试与发布顺序](docs/PREVIEW-0.15.0.md)
 
@@ -36,6 +36,6 @@
 
 更新验证公钥可随源码公开。签名私钥仅放在受限发布环境，绝不能上传 GitHub、放进客户端或服务公开目录。没有 Windows 商业代码签名证书，更新清单签名不等于 Windows Authenticode 签名。
 
-0.15.0 使用已验收的 0.15.0-beta.2 应用文件。自动测试覆盖画面缩放、音量反馈、程序音频隔离和 Windows 安装。[Beta 构建验证](https://github.com/zhangmingfeng962-cyber/VoiceBridge/actions/runs/46357870955) · [正式安装验证](https://github.com/zhangmingfeng962-cyber/VoiceBridge/actions/runs/46397737924)
+0.15.1 修复了 Windows 房间展开「自由发言」或「音乐来源」时可能闪退的问题。正式安装包使用 0.15.1-beta.1 的已核对文件。[更新说明](docs/RELEASE-NOTES-0.15.1.md) · [正式安装验证](https://github.com/zhangmingfeng962-cyber/VoiceBridge/actions/runs/46436260591)
 
 网页同一标签页在 90 秒内刷新时，会自动恢复身份、关麦和音量；明确退出后不会自动返回。浏览器限制自动播放时，点击“恢复浏览器声音”继续收听。按键说话不会恢复按住状态，音乐和屏幕来源需要重新选择。

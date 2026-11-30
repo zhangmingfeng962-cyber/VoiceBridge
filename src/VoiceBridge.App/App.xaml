@@ -27,9 +27,7 @@
       MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="264">
       <ScrollViewer VerticalScrollBarVisibility="Auto">
         <Grid>
-          <Border x:Name="GlideMarker" IsHitTestVisible="False" Height="32" VerticalAlignment="Top" CornerRadius="7" Background="#414548">
-            <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
-          </Border>
+          <Border x:Name="GlideMarker" IsHitTestVisible="False" Visibility="Collapsed" VerticalAlignment="Top" CornerRadius="7" Background="#414548"/>
           <ItemsPresenter x:Name="GlideItems"/>
         </Grid>
       </ScrollViewer>
