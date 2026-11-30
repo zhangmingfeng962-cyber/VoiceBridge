@@ -1,0 +1,36 @@
+name: Publish verified VoiceBridge 0.15.1 package
+on:
+  push:
+    branches: [voicebridge-0.15.1-github]
+    paths: ['.github/workflows/github-publish-0.15.1.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'zhangmingfeng962-cyber/VoiceBridge' && github.ref == 'refs/heads/voicebridge-0.15.1-github'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm fresh-install verification and server compatibility
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46436260591" --jq '.head_sha' | grep -Fx '1fc1d62706042b174b5cac21967893021e95a78c'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46436260591/jobs" \
+            --jq '.jobs[].steps[] | select(.name == "Verify a fresh installation and all reviewed application files") | .conclusion' | grep -Fx success
+          curl -fsS --max-time 12 https://voicebridge-room.cn/health | jq -e '.protocol==3 and .channel=="stable" and .ready and .authRequired and .desktopTransfer and (.release=="0.15.0" or .release=="0.15.1")' >/dev/null
+      - name: Retrieve the exact staged Windows build
+        run: python scripts/Fetch-StagedRelease0151.py 688867177fb30a7cfa35aaee37677c94dddc24bf ae421a7257d4c90f48a760ac0d3a9258bd3e2f1048f0979d0f270bac5da7898c artifacts/release
+      - name: Verify the signed feed and publish the official package
+        run: |
+          set -euo pipefail
+          release=artifacts/release
+          feed="$release/releases.win-x64.json"
+          printf '%s' 'MEUCIEMdAQYiRRlWE5rsCNwMHFDVbYQFkRq3trD2rnkXDwaUAiEAxLj/jhcYpvt2w2a+kKzGifsXwDIwG33pwWSIc4H6a08=' > "$feed.sig"
+          base64 -d "$feed.sig" > "${RUNNER_TEMP}/voicebridge-feed.der"
+          openssl dgst -sha256 -verify src/VoiceBridge.App/Assets/update-public.pem -signature "${RUNNER_TEMP}/voicebridge-feed.der" "$feed"
+          (cd "$release" && sha256sum releases.win-x64.json.sig >> SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          gh release create v0.15.1 "$release"/* --repo "$GITHUB_REPOSITORY" --target a4870d25549f023eedb853c88021c89e4b58baaa --title 'VoiceBridge 0.15.1' --notes-file docs/RELEASE-NOTES-0.15.1.md --latest
