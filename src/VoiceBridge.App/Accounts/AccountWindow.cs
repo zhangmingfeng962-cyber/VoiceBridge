@@ -67,7 +67,8 @@ public sealed class AccountWindow:Window
   heading.Margin=login?new Thickness(0,12,0,12):new Thickness(0);
   fields.Children.Add(heading);AnimateLoginCard(card.IsMouseOver);
   if(!login)fields.Children.Add(new TextBlock{Text=mode=="profile"?"头像和昵称随账号同步。":"先验证邮箱，再设置密码。",Foreground=new SolidColorBrush(Color.FromRgb(184,184,184)),FontSize=12,Margin=new Thickness(0,10,0,12)});
-  email.Style=login?(Style)FindResource("VbLoginText"):null;
+  if(login)email.Style=(Style)FindResource("VbLoginText");
+  else email.ClearValue(StyleProperty);
   password.SetLoginAppearance(login,login?(Style)FindResource("VbLoginText"):null);
   if(mode=="profile"){
    AddAvatarPreview();Label("昵称");fields.Children.Add(nickname);Button("选择头像",ChooseAvatarAsync);Button("保存资料",async()=>{await account.UpdateProfileAsync(nickname.Text);if(avatar is not null)await account.UploadAvatarAsync(avatar);notice.Text="资料已保存。";},true);
@@ -137,7 +138,8 @@ public sealed class PasswordField:Grid
  public string Value{get=>visible?shown.Text:hidden.Password;set{shown.Text=value;hidden.Password=value;}}
  internal void SetLoginAppearance(bool login,Style? textStyle)
  {
-  shown.Style=textStyle;
+  if(login)shown.Style=textStyle;
+  else shown.ClearValue(StyleProperty);
   hidden.Background=login?Brushes.Transparent:new SolidColorBrush(Color.FromRgb(32,32,32));
   if(login)hidden.BorderThickness=new Thickness(0);
   else hidden.ClearValue(Control.BorderThicknessProperty);
