@@ -59,6 +59,24 @@ with sync_playwright() as playwright:
         landing.context.close()
     report['homeWidths']=[390,768,1440]
 
+    login = page(browser.new_context(viewport={'width':390,'height':850},reduced_motion='no-preference'))
+    login.goto(origin+'/login')
+    expect(login.get_by_role('heading',name='登录',exact=True)).to_be_visible()
+    expect(login.get_by_role('textbox',name='邮箱')).to_be_visible()
+    form = login.locator('.vbMooseForm')
+    form.hover()
+    login.wait_for_function("""() => Number(new DOMMatrix(getComputedStyle(document.querySelector('.vbMooseForm')).transform).a)>1.025""")
+    login.emulate_media(reduced_motion='reduce')
+    expect(form).to_have_css('transform','none')
+    login.screenshot(path=str(root/'login-390.png'))
+    login.locator('#forgotPassword').click()
+    expect(login.get_by_role('heading',name='找回密码')).to_be_visible()
+    expect(login.locator('#sendCode')).to_be_visible()
+    login.locator('#loginTab').click()
+    expect(login.locator('#password')).to_be_visible()
+    login.context.close()
+    report['loginFormAndReducedMotion']=True
+
     def fresh_member(index,deny=False):
         context=browser.new_context(viewport={'width':1440,'height':900})
         p=page(context)
@@ -144,6 +162,49 @@ with sync_playwright() as playwright:
     expect(screen.locator('#connectionBadge')).to_have_text('已连接')
     report['rapidVolumeChanges']=450
 
+    def wake_peak(page, selector):
+        return page.evaluate("""sel=>Math.max(...[...document.querySelectorAll(sel)].map(bar=>new DOMMatrix(getComputedStyle(bar).transform).d))""",selector)
+
+    a.emulate_media(reduced_motion='no-preference')
+    bars='.wakeSlider:has(#speakerGain) .wakeBars i'
+    assert wake_peak(a,bars) <= .201
+    a.locator('#speakerUp').click()
+    expect(a.locator('#speakerGainValue')).to_have_text('110%')
+    a.wait_for_function("""sel=>[...document.querySelectorAll(sel)].some(bar=>new DOMMatrix(getComputedStyle(bar).transform).d>.25)""",arg=bars)
+    a.wait_for_function("""sel=>[...document.querySelectorAll(sel)].every(bar=>new DOMMatrix(getComputedStyle(bar).transform).d<.201)""",arg=bars)
+    a.emulate_media(reduced_motion='reduce')
+    a.locator('#speakerDown').click()
+    expect(a.locator('#speakerGainValue')).to_have_text('100%')
+    assert wake_peak(a,bars) <= .201
+    a.emulate_media(reduced_motion='no-preference')
+    report['visibleVolumeWakeAndReducedMotion']=True
+
+    screen.evaluate("""() => {
+      const capture=navigator.mediaDevices.getDisplayMedia;
+      navigator.mediaDevices.getDisplayMedia=async options=>{
+        if(!options.audio)return capture(options);
+        window.fixtureSoundOptions=options;
+        const stream=window.fixtureVideo();
+        const sound=window.fixtureSound().getAudioTracks()[0];
+        Object.defineProperty(sound,'label',{value:window.nextWindowAudio||'Application Audio'});
+        stream.addTrack(sound);
+        window.fixtureLastShare=stream;
+        return stream;
+      };
+    }""")
+    screen.locator('#shareWindow').click()
+    expect(screen.locator('#shareWindow')).to_have_attribute('aria-checked','true')
+    expect(a.locator('.memberStatus',has_text='正在共享 软件声音')).to_be_visible()
+    assert screen.evaluate('window.fixtureSoundOptions.windowAudio==="window" && window.fixtureSoundOptions.systemAudio==="exclude"')
+    screen.locator('#shareWindow').click()
+    expect(screen.locator('#shareWindow')).to_have_attribute('aria-checked','false')
+    screen.evaluate('window.nextWindowAudio="System Audio"')
+    screen.locator('#shareWindow').click()
+    expect(screen.locator('#sourceStatus')).to_contain_text('只有系统音频')
+    expect(screen.locator('#shareWindow')).to_have_attribute('aria-checked','false')
+    assert screen.evaluate('window.fixtureLastShare.getTracks().every(track=>track.readyState==="ended")')
+    report['programAudioOnlyAndSystemFallbackRejected']=True
+
     a.evaluate('window.rejectNextCamera=true')
     a.locator('#cameraStart').click()
     expect(a.locator('#cameraStatus')).to_contain_text('摄像头未获授权')
@@ -164,6 +225,25 @@ with sync_playwright() as playwright:
     screen.wait_for_function('()=>[...document.querySelectorAll(".cameraTile video")].filter(v=>v.videoWidth>0).length===2',timeout=25000)
     expect(screen.locator('.memberHead .memberCamera .cameraTile video:visible')).to_have_count(2)
     expect(a.locator('.memberHead #cameraPreview')).to_be_visible()
+    for p, selector in [(a,'#cameraLocalStage'),(screen,'.memberCamera .cameraStage'),(a,'#screenZoom')]:
+        thumbnail=p.locator(selector).first
+        width=thumbnail.bounding_box()['width']
+        assert width>112,(selector,width)
+        thumbnail.click()
+        expect(p.locator('#mediaZoom')).to_be_visible()
+        expect(thumbnail).to_have_attribute('aria-expanded','true')
+        assert p.locator('#mediaZoomVideo').bounding_box()['width'] > width
+        assert p.evaluate("""sel=>document.querySelector('#mediaZoomVideo').srcObject===document.querySelector(sel+' video').srcObject""",selector)
+        p.locator('#mediaZoomToggle').click()
+        expect(p.locator('#mediaZoom')).to_be_hidden()
+        expect(thumbnail).to_have_attribute('aria-expanded','false')
+    a.locator('#screenZoom').focus()
+    a.locator('#screenZoom').press('Enter')
+    expect(a.locator('#mediaZoom')).to_be_visible()
+    a.keyboard.press('Escape')
+    expect(a.locator('#mediaZoom')).to_be_hidden()
+    expect(a.locator('#screenZoom')).to_be_focused()
+    report['selfCameraRemoteCameraScreenClickToZoom']=True
     screen.screenshot(path=str(root/'room-1440.png'),full_page=True)
     for width in (768,390):
         screen.set_viewport_size({'width':width,'height':850})

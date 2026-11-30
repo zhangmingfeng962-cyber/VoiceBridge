@@ -38,9 +38,12 @@ public sealed class WakeTrack : FrameworkElement
     private static void Changed(DependencyObject source,DependencyPropertyChangedEventArgs args)
     {
         var track=(WakeTrack)source;
-        track.target=track.Maximum>track.Minimum?Math.Clamp((track.Value-track.Minimum)/(track.Maximum-track.Minimum)*100,0,100):0;
+        var next=track.Maximum>track.Minimum?Math.Clamp((track.Value-track.Minimum)/(track.Maximum-track.Minimum)*100,0,100):0;
+        if(Math.Abs(next-track.target)<.001)return;
+        track.target=next;
         if(track.IsVisible&&track.IsLoaded&&SystemParameters.ClientAreaAnimation&&track.TemplatedParent is Slider slider&&
-            (slider.IsMouseCaptureWithin||slider.IsMouseOver&&Mouse.LeftButton==MouseButtonState.Pressed))
+            (track.animating||slider.IsMouseCaptureWithin||slider.IsKeyboardFocusWithin||
+             slider.IsMouseOver&&Mouse.LeftButton==MouseButtonState.Pressed))
         {
             if(track.animating)return;
             track.animating=true;track.lastFrame=Stopwatch.GetTimestamp();
@@ -83,9 +86,9 @@ public sealed class WakeTrack : FrameworkElement
         double width=RenderSize.Width,height=RenderSize.Height;
         if(width<=0||height<=0)return;
         double cell=width/BarCount,barWidth=Math.Max(.5,cell-Math.Min(1.7,cell*.45)),
-            index=head/100*(BarCount-1),amplitude=Math.Clamp(Math.Abs(speed)/320,0,1);
-        amplitude*=amplitude*(3-2*amplitude);
-        double reach=1.5+(6-1.5)*amplitude;
+            index=head/100*(BarCount-1),intensity=Math.Clamp(Math.Abs(speed)/200,0,1);
+        double amplitude=Math.Sqrt(intensity)*(.68+.32*intensity);
+        double reach=2+(6-2)*amplitude;
         for(int i=0;i<BarCount;i++)
         {
             double d=i-index,radius=d*(speed<0?-1:1)<0?reach*1.6:reach*.7;

@@ -19,8 +19,11 @@ internal static class Program{
  if(managementRect.Bottom>580||managementRect.Width<1)throw new Exception("Bottom room controls are obscured");
  var login=new VoiceBridge.App.Accounts.AccountWindow();
  var loginRoot=(DockPanel)login.Content;
- var form=(StackPanel)((ScrollViewer)loginRoot.Children[1]).Content;
- foreach(var label in form.Children.OfType<TextBlock>().Where(t=>t.Text is "欢迎回来" or "邮箱" or "密码"))
+ var loginCard=(Border)((ScrollViewer)loginRoot.Children[1]).Content;
+ var form=(StackPanel)loginCard.Child;
+ var loginLabels=form.Children.OfType<TextBlock>().Where(t=>t.Text is "登录" or "邮箱" or "密码").ToArray();
+ if(loginLabels.Length!=3||loginCard.CornerRadius.TopLeft!=25)throw new Exception("Login form is missing its labels or card");
+ foreach(var label in loginLabels)
     if(label.Foreground is not SolidColorBrush brush||brush.Color.R<200)throw new Exception("Unreadable login label: "+label.Text);
  File.WriteAllText(Path.Combine(output,"layout-report.json"),System.Text.Json.JsonSerializer.Serialize(new{passed=true,offscreenWpfRendering=true,physicalMonitorSwitch=false,microphoneOpened=false,narrowRoomToolsReachBottom=true,visibleLoginLabels=true,results}));Console.WriteLine("Native WPF 100/125/150/200 rendering passed");app.Shutdown();
 }}

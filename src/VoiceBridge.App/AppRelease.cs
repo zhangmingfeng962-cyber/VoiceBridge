@@ -27,7 +27,7 @@ internal static class AppRelease
         {
             var file = Path.Combine(AppContext.BaseDirectory, "voicebridge-preview.channel");
             bool previewInstall=AppContext.BaseDirectory.Split(Path.DirectorySeparatorChar).Contains("VoiceBridge.Desktop.Preview",StringComparer.OrdinalIgnoreCase);
-            if (!File.Exists(file)) return previewInstall ? BaseVersion + "-beta.1" : null;
+            if (!File.Exists(file)) return previewInstall ? BaseVersion + "-beta.2" : null;
             if(new FileInfo(file).Length>80)throw new InvalidDataException("测试频道声明无效");
             var value = File.ReadAllText(file).Trim();
             const string prefix = BaseVersion + "-beta.";

@@ -1,0 +1,134 @@
+/*
+From Uiverse.io by Praashoo7 - https://uiverse.io/Praashoo7/brave-moose-56
+MIT License, Copyright (c) Praashoo7 (Prashant)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+*/
+.vbLoginPage {
+  width: min(100% - 44px, 960px);
+  min-height: 100dvh;
+  margin: auto;
+  padding: 24px 0 52px;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 30px;
+}
+.vbLoginHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.vbLoginHeader .backLink { margin: 0; }
+.vbMooseForm {
+  place-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(100%, 396px);
+  padding: 0 clamp(18px, 6vw, 32px) .4em;
+  background: #171717;
+  border: 1px solid transparent;
+  border-radius: 25px;
+  transition: transform .4s ease-in-out, border-color .4s ease-in-out;
+}
+.vbMooseForm h1 {
+  margin: 2em 0;
+  color: #fff;
+  font-size: 1.2em;
+  font-weight: 600;
+  text-align: center;
+}
+.vbMooseForm:has(#codeStep:not([hidden])) h1,
+.vbMooseForm:has(#setupFields:not([hidden])) h1 {
+  margin-bottom: .5em;
+}
+.vbMooseForm #authHint { margin-top: 0; }
+.vbMooseLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.vbMooseField {
+  display: flex;
+  align-items: center;
+  gap: .5em;
+  min-height: 46px;
+  padding: 1px .8em;
+  border-radius: 25px;
+  color: #fff;
+  background: #171717;
+  box-shadow: inset 2px 5px 10px rgb(5, 5, 5);
+}
+.vbMooseField:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vbMooseIcon { width: 1.3em; height: 1.3em; flex: none; color: #fff; }
+.vbMooseField input {
+  flex: 1;
+  padding: .6em 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: #d3d3d3;
+}
+.vbMooseField input::placeholder { color: #b8b8b8; }
+.vbMooseShow {
+  min-width: 44px;
+  padding: 2px 5px;
+  color: #b8b8b8;
+  background: transparent;
+  border: 0;
+  font-size: 13px;
+}
+.vbMooseForm .formMessage { margin: 8px 0 0; min-height: 0; }
+.vbMooseForm .formMessage:empty { margin: 0; }
+.vbMooseActions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2.5em;
+}
+.vbMooseAction {
+  min-height: 44px;
+  padding: .5em 2.3em;
+  border: 0;
+  border-radius: 5px;
+  background: #252525;
+  color: #fff;
+  transition: background-color .4s ease-in-out, transform 120ms ease-out;
+}
+.vbMooseAction:disabled { color: #aaa; background: #222; }
+.vbMooseForgot { margin-bottom: 3em; }
+.vbMooseForm:has(.vbMooseForgot[hidden]) { padding-bottom: 1.5em; }
+.vbMooseForm .codeRow .vbMooseAction { padding: 6px 13px; }
+@media (hover: hover) and (pointer: fine) {
+  .vbMooseForm:hover { transform: scale(1.05); border-color: #000; }
+  .vbMooseAction:hover:not(:disabled) { background: #000; }
+  .vbMooseForgot:hover:not(:disabled) { background: #d00000; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vbMooseForm, .vbMooseAction { transition: none; }
+  .vbMooseForm:hover, .vbMooseAction:active:not(:disabled) { transform: none; }
+}

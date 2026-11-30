@@ -1,6 +1,80 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登录 · VoiceBridge</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="alternate icon" href="/favicon.ico"><meta name="theme-color" content="#000000"><link rel="stylesheet" href="/account.css"><script type="module" src="/login.js"></script></head><body>
-<main class="identityLayout"><aside class="identityIntro"><a class="brand" href="/"><img src="/brand.svg" alt="">VoiceBridge</a><div><p class="eyebrow">一起听，一起聊</p><h1>朋友认得出你，<br>进房就能开聊。</h1><p>用同一个账号保存头像和昵称。<br>游戏连麦，音乐共享，都在一个房间里。</p></div><p class="quiet">Windows 软件与网页使用同一个账号。</p></aside>
-<section class="identityCard" aria-labelledby="authTitle"><nav class="authTabs" aria-label="账号操作"><button id="loginTab" aria-pressed="true" type="button">登录</button><button id="registerTab" aria-pressed="false" type="button">注册</button></nav><h2 id="authTitle">欢迎回来</h2><p id="authHint" class="quiet">邮箱和密码登录，不必重复收取验证码。</p><form id="authForm">
-<div id="emailStep"><label for="email">邮箱</label><input id="email" type="email" autocomplete="username" maxlength="254" required placeholder="你的邮箱地址"><div id="codeStep" hidden><div id="previewInviteField" hidden><label for="previewInvite">测试邀请码</label><input id="previewInvite" type="text" autocomplete="off" spellcheck="false" maxlength="128"></div><label for="code">邮箱验证码</label><div class="codeRow"><input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"><button id="sendCode" type="button" class="secondary">获取验证码</button></div><p class="quiet">五分钟内有效。没有收到时请检查垃圾邮件。</p></div></div>
-<div id="passwordStep"><label for="password">密码</label><div class="passwordRow"><input id="password" type="password" autocomplete="current-password" maxlength="256" required><button type="button" id="showPassword" class="secondary" aria-label="显示密码" aria-pressed="false">显示</button></div><div id="setupFields" hidden><p class="quiet">6–128 个字符，至少包含字母、数字、符号中的两类。</p><label for="confirmPassword">确认密码</label><input id="confirmPassword" type="password" autocomplete="new-password" maxlength="256"><div id="registerProfile"><label for="nickname">昵称</label><input id="nickname" type="text" maxlength="20" autocomplete="nickname"><label for="avatar">头像（可稍后设置）</label><input id="avatar" type="file" accept="image/png,image/jpeg,image/webp"><img id="avatarPreview" class="avatarPreview" alt="头像预览" hidden></div></div></div>
-<p id="authError" role="status" class="formMessage" aria-live="polite"></p><button id="submitAuth" class="primary" type="submit">登录</button><button id="forgotPassword" class="textButton" type="button">忘记密码？</button><p class="quiet small">保持登录状态 30 天。请仅在自己的设备上使用自动登录。</p></form><a class="backLink" href="/lobby">返回大厅</a></section></main></body></html>
+<!doctype html>
+<!--
+From Uiverse.io by Praashoo7 - https://uiverse.io/Praashoo7/brave-moose-56
+MIT License, Copyright (c) Praashoo7 (Prashant)
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>登录 · VoiceBridge</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="/favicon.ico">
+  <meta name="theme-color" content="#000000">
+  <link rel="stylesheet" href="/account.css">
+  <link rel="stylesheet" href="/login-form.css">
+  <script type="module" src="/login.js"></script>
+</head>
+<body>
+<main class="vbLoginPage">
+  <header class="vbLoginHeader">
+    <a class="brand" href="/"><img src="/brand.svg" alt="">VoiceBridge</a>
+    <a class="backLink" href="/lobby">返回大厅</a>
+  </header>
+  <form id="authForm" class="vbMooseForm" aria-labelledby="authTitle">
+    <h1 id="authTitle">登录</h1>
+    <p id="authHint" class="quiet" hidden></p>
+    <div id="emailStep">
+      <label for="email" class="vbMooseLabel">邮箱</label>
+      <div class="vbMooseField">
+        <svg class="vbMooseIcon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M13.106 7.222c0-2.967-2.249-5.032-5.482-5.032-3.35 0-5.646 2.318-5.646 5.702 0 3.493 2.235 5.708 5.762 5.708.862 0 1.689-.123 2.304-.335v-.862c-.43.199-1.354.328-2.29.328-2.926 0-4.813-1.88-4.813-4.798 0-2.844 1.921-4.881 4.594-4.881 2.735 0 4.608 1.688 4.608 4.156 0 1.682-.554 2.769-1.416 2.769-.492 0-.772-.28-.772-.76V5.206H8.923v.834h-.11c-.266-.595-.881-.964-1.6-.964-1.4 0-2.378 1.162-2.378 2.823 0 1.737.957 2.906 2.379 2.906.8 0 1.415-.39 1.709-1.087h.11c.081.67.703 1.148 1.503 1.148 1.572 0 2.57-1.415 2.57-3.643zm-7.177.704c0-1.197.54-1.907 1.456-1.907.93 0 1.524.738 1.524 1.907S8.308 9.84 7.371 9.84c-.895 0-1.442-.725-1.442-1.914z"/>
+        </svg>
+        <input id="email" type="email" autocomplete="username" maxlength="254" placeholder="邮箱" required>
+      </div>
+      <div id="codeStep" hidden>
+        <div id="previewInviteField" hidden>
+          <label for="previewInvite">测试邀请码</label>
+          <input id="previewInvite" type="text" autocomplete="off" spellcheck="false" maxlength="128">
+        </div>
+        <label for="code">邮箱验证码</label>
+        <div class="codeRow">
+          <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
+          <button id="sendCode" type="button" class="vbMooseAction">获取验证码</button>
+        </div>
+        <p class="quiet">五分钟内有效。没有收到时请检查垃圾邮件。</p>
+      </div>
+    </div>
+    <div id="passwordStep">
+      <label for="password" class="vbMooseLabel" id="passwordLabel">密码</label>
+      <div class="vbMooseField">
+        <svg class="vbMooseIcon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M8 1a2 2 0 0 1 2 2v4H6V3a2 2 0 0 1 2-2zm3 6V3a3 3 0 0 0-6 0v4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/>
+        </svg>
+        <input id="password" type="password" autocomplete="current-password" maxlength="256" placeholder="密码" required>
+        <button id="showPassword" type="button" class="vbMooseShow" aria-label="显示密码" aria-pressed="false">显示</button>
+      </div>
+      <div id="setupFields" hidden>
+        <p class="quiet">6–128 个字符，至少包含字母、数字、符号中的两类。</p>
+        <label for="confirmPassword">确认密码</label>
+        <input id="confirmPassword" type="password" autocomplete="new-password" maxlength="256">
+        <div id="registerProfile">
+          <label for="nickname">昵称</label>
+          <input id="nickname" type="text" maxlength="20" autocomplete="nickname">
+          <label for="avatar">头像（可稍后设置）</label>
+          <input id="avatar" type="file" accept="image/png,image/jpeg,image/webp">
+          <img id="avatarPreview" class="avatarPreview" alt="头像预览" hidden>
+        </div>
+      </div>
+    </div>
+    <p id="authError" role="status" class="formMessage" aria-live="polite"></p>
+    <div class="vbMooseActions">
+      <button id="submitAuth" type="submit" class="vbMooseAction">登录</button>
+      <button id="registerTab" type="button" class="vbMooseAction">注册</button>
+      <button id="loginTab" type="button" class="vbMooseAction" hidden>返回登录</button>
+    </div>
+    <button id="forgotPassword" type="button" class="vbMooseAction vbMooseForgot">忘记密码？</button>
+  </form>
+</main>
+</body>
+</html>

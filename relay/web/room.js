@@ -20,7 +20,7 @@ if(parts.includes('embedded'))document.documentElement.classList.add('embedded')
 let roomInfo=null,currentServerRevision=0,lobbyRooms=[],programCapture=true;
 const preferences=readPreferences();
 const defaults=()=>({microphone:false,noiseSuppression:preferences.noiseSuppression,microphoneId:'',outputId:'',microphoneGain:100,speakerGain:parts.includes('silent')?0:100,talkMode:'free',talkKey:86,sharing:false,sourceId:'',musicGain:100,autoBuffer:true,memberVoice:{},memberMusic:{}});
-let options=defaults(),socket,audio,selfId,connectionId,joined=false,epoch=0,revision=0,pendingRevision=0,controlSequence=0,stateSequence=-1,sendSequence=[0,0],sending=Promise.resolve(),receiving=Promise.resolve(),controlSending=Promise.resolve(),pendingFrames=0,bind=false,roster=[],seenMembers=false,micRequest=0,nativeReady=false;
+let options=defaults(),socket,audio,selfId,connectionId,joined=false,epoch=0,revision=0,pendingRevision=0,controlSequence=0,stateSequence=-1,sendSequence=[0,0],sending=Promise.resolve(),receiving=Promise.resolve(),controlSending=Promise.resolve(),pendingFrames=0,bind=false,roster=[],seenMembers=false,micRequest=0,nativeReady=false,musicPending=null;
 const cards=new Map(),lastReceived=new Map();
 const runtime=new RoomRuntime();runtime.onnotice=message=>text(message);
 let restoredMicrophone=true,accountId=null,lastSpeakerGain=100;const accountChannel=window.BroadcastChannel?new BroadcastChannel('voicebridge.account'):null;if(accountChannel)accountChannel.onmessage=event=>{if(!paired&&accountId&&event.data?.userId!==accountId)void leave('登录账号已变化，请重新进入房间',true);};
@@ -30,15 +30,15 @@ const text=message=>{el('status').textContent=message;};
 const keyName=code=>code>=65&&code<=90?String.fromCharCode(code):code>=48&&code<=57?String.fromCharCode(code):code>=112&&code<=135?'F'+(code-111):({32:'空格',16:'Shift',17:'Ctrl',18:'Alt',9:'Tab'})[code]||'键 '+code;
 const desktopColdLink=()=>publicEntry||roomInfo?.public?desktopScheme+'://join/'+room:desktopScheme+'://invite/'+encodeURIComponent(simpleInvite());
 const simpleInvite=()=>(roomInfo?roomInfo.public:publicEntry)?publicLink(room):location.origin+'/room/'+room+'#'+token+'.'+key;
-const controlIds=['microphone','noiseSuppression','talkMode','bindKey','micDevice','outputDevice','micGain','micDown','micUp','speakerToggle','speakerGain','speakerDown','speakerUp','sourceSelect','share','shareTab','musicGain','autoBuffer'];
+const controlIds=['microphone','noiseSuppression','talkMode','bindKey','micDevice','outputDevice','micGain','micDown','micUp','speakerToggle','speakerGain','speakerDown','speakerUp','sourceSelect','share','shareWindow','shareTab','musicGain','autoBuffer'];
 let memberResume=null,reconnectTimer,heartbeat,wireEpoch=0,recoveryStarted=0,retryCount=0,restoreController=false,skipMembershipCue=false;
 const connectionState=(message,warn=false)=>{el('connectionBadge').textContent=message;el('connectionBadge').classList.toggle('warn',warn);};
 let lastUnderruns=0,audioPressureUntil=0;
 const screenView=new ScreenView({
   memberSlot:id=>cards.get(id)?.querySelector('.memberCamera'),
   send:message=>{if(joined&&socket?.readyState===WebSocket.OPEN&&socket.bufferedAmount<32768)socket.send(JSON.stringify(message));},
-  sound:()=>({sharing:options.sharing,sourceId:options.sourceId,volume:options.musicGain,program:paired,ready:!paired||nativeReady,listening:options.memberMusic}),
-  setSound:async value=>{if(!joined)return;if(paired){if(value&&!options.sourceId)throw Error('请先选择一个本机程序音源');options.sharing=value;changed();}else{if(value){await audio.shareTab();options.sharing=!!audio.capture[1];}else{audio.stopCapture(1);options.sharing=false;}changed();}},
+  sound:()=>({sharing:options.sharing,sourceId:options.sourceId,volume:options.musicGain,program:paired,ready:paired?nativeReady:!!audio&&!musicPending&&!!navigator.mediaDevices?.getDisplayMedia,listening:options.memberMusic}),
+  setSound:async value=>{if(!joined)return;if(paired){if(value&&!options.sourceId)throw Error('请先选择一个本机程序音源');options.sharing=value;changed();}else await toggleBrowserMusic(value?'window':audio?.musicSource);},
   setVolume:value=>{options.musicGain=value;changed(false,{musicGain:value});},
   setSource:value=>{options.sourceId=value;changed();},
   setListening:(id,value)=>{options.memberMusic[id]=value;changed(false,{memberMusic:{[id]:value}});},
@@ -62,13 +62,22 @@ function refreshControls(){
   for(const [id,name] of [['micGain','microphoneGain'],['speakerGain','speakerGain'],['musicGain','musicGain']]){if(document.activeElement!==el(id))el(id).value=options[name];el(id+'Value').textContent=Math.round(options[name])+'%';}
   el('talkMode').value=options.talkMode;el('bindKey').textContent=bind?'按下要设置的按键…':'说话键：'+keyName(options.talkKey);el('autoBuffer').checked=options.autoBuffer;
   el('pttHint').textContent=options.talkMode==='ptt'?(paired?'客户端运行时，游戏后台也可按住 '+keyName(options.talkKey)+' 说话。':'网页模式需保持页面焦点，按住 '+keyName(options.talkKey)+' 说话；切走页面会停止发送。'):'自由发言：麦克风开启后持续传送人声，讲话不会压低音乐。';
-  el('share').hidden=!paired||!programCapture;el('programLaunch').hidden=paired;
-  el('shareTab').hidden=paired;el('shareTab').textContent=options.sharing?'停止共享浏览器标签页':'共享浏览器标签页';
-  el('shareTab').setAttribute('aria-pressed',String(options.sharing));el('outputWrap').hidden=!paired;el('clientHelp').hidden=paired;
+  el('nativeMusicSource').hidden=!paired||!programCapture;
+  el('share').hidden=!paired||!programCapture;el('outputWrap').hidden=!paired;el('clientHelp').hidden=paired;
+  for(const [id,source,label] of [['shareWindow','window','共享软件声音'],['shareTab','browser','共享浏览器标签页']]){
+    const button=el(id),active=audio?.musicSource===source;
+    button.hidden=paired;button.disabled=paired||!joined||!!musicPending||!navigator.mediaDevices?.getDisplayMedia;
+    button.textContent=musicPending===source?'等待选择…':active?'停止'+label:label;
+    button.setAttribute('aria-pressed',String(active));
+  }
   el('companionVideoNote').hidden=!companion;
   el('screenPanel').hidden=companion;
   if(paired&&!programCapture){el('sourceSelect').disabled=true;el('sourceHint').textContent='这台电脑的系统版本不支持程序捕获。退出软件中的房间后，可用网页版共享浏览器标签页。';}
-  if(!paired){el('sourceSelect').disabled=true;el('sourceHint').textContent='进入房间后，点击「共享程序声音」连接软件并选择本机程序。';}
+  if(!paired){
+    el('sourceSelect').disabled=true;
+    el('sourceHint').textContent=joined?'选中软件窗口后，开启「共享应用音频」。':'入房后即可共享软件声音或浏览器标签页。';
+    el('sourceStatus').textContent=audio?.musicSource==='window'?'正在共享所选程序的声音':audio?.musicSource==='browser'?'正在共享所选标签页的声音':'尚未共享音乐。';
+  }
   screenView.syncSound();
   refreshVolumeEffects();refreshSelectEffects();
 }
@@ -145,7 +154,8 @@ function changed(immediate=false,delta=null){
 }
 function sendFlags(){
   if(socket?.readyState!==WebSocket.OPEN||paired)return;
-  const flags=JSON.stringify({type:'flags',microphone:options.microphone,music:options.sharing,source:options.sharing?'浏览器标签页':''});
+  const source=options.sharing?(audio?.musicSource==='window'?'软件声音':'浏览器标签页'):'';
+  const flags=JSON.stringify({type:'flags',microphone:options.microphone,music:options.sharing,source});
   if(flags!==lastFlags){lastFlags=flags;socket.send(flags);}
 }
 function sendAudio(kind,opus,captureEpoch){
@@ -243,7 +253,7 @@ async function leave(message='已退出房间',explicit=false){
   clearTimeout(reconnectTimer);reconnectTimer=null;clearInterval(heartbeat);recoveryStarted=0;memberResume=null;try{sessionStorage.removeItem(resumeStorage);}catch{}
   desktopLaunch.cancel();if(media)window.chrome?.webview?.postMessage({type:"mediaUnavailable"});
   if(explicit&&paired&&!media&&joined&&socket?.readyState===WebSocket.OPEN){try{socket.send(JSON.stringify(await cipher.sealControl(selfId,connectionId,controlSequence++,{action:'leave'})));}catch{}}
-  screenView.leave();epoch++;wireEpoch++;micRequest++;micPending=false;lastFlags=null;nativeReady=false;restoreController=false;joined=false;seenMembers=false;lastUnderruns=0;audioPressureUntil=0;clearTimeout(settingsTimer);settingsTimer=null;clearTimeout(persistenceTimer);queuedGains={};queuedConfig=false;
+  screenView.leave();epoch++;wireEpoch++;micRequest++;micPending=false;musicPending=null;lastFlags=null;nativeReady=false;restoreController=false;joined=false;seenMembers=false;lastUnderruns=0;audioPressureUntil=0;clearTimeout(settingsTimer);settingsTimer=null;clearTimeout(persistenceTimer);queuedGains={};queuedConfig=false;
   const old=socket;socket=null;if(old){old.cleanup?.();old.onclose=null;if(!paired&&old.readyState===WebSocket.OPEN)old.send(JSON.stringify({type:'leave'}));old.close();}
   const oldAudio=audio;audio=null;if(oldAudio)await oldAudio.stop();el('resumeAudio').hidden=true;options={...options,microphone:false,sharing:false};roster=[];members();selfId=null;lastReceived.clear();enabled(false);el('nickname').disabled=false;refreshControls();if(!paired)desktopLaunch.cold(desktopColdLink());connectionState('尚未连接');text(message);
 }
@@ -275,7 +285,29 @@ for(const [button,input,delta] of [['micDown','micGain',-10],['micUp','micGain',
 el('talkMode').addEventListener('change',()=>{options.talkMode=el('talkMode').value;el('talkMode').blur();audio?.keyUp();changed();});el('bindKey').addEventListener('click',()=>{bind=true;refreshControls();});
 document.addEventListener('keydown',event=>{if(bind){event.preventDefault();const key=event.keyCode;if(key>=8&&key<=254){options.talkKey=key;bind=false;changed();}return;}const editing=event.target.tagName==='TEXTAREA'||event.target.tagName==='SELECT'||event.target.tagName==='INPUT'&&!['range','checkbox','button'].includes(event.target.type);if(!paired&&joined&&!editing){if(options.talkMode==='ptt'&&event.keyCode===options.talkKey)event.preventDefault();audio?.keyDown(event.keyCode);}});document.addEventListener('keyup',event=>{if(event.keyCode===options.talkKey){if(options.talkMode==='ptt')event.preventDefault();audio?.keyUp();}});window.addEventListener('blur',()=>audio?.keyUp());
 el('micDevice').addEventListener('change',async()=>{options.microphoneId=el('micDevice').value;if(!paired&&options.microphone){await audio.microphone(false);options.microphone=false;text('已切换输入设备，请主动重新开启麦克风');}changed();});el('outputDevice').addEventListener('change',()=>{options.outputId=el('outputDevice').value;changed();});
-el('sourceSelect').addEventListener('change',()=>{options.sourceId=el('sourceSelect').value;changed();});el('share').addEventListener('click',()=>{if(!options.sourceId){text('请先选择一个本机音源');return;}options.sharing=!options.sharing;changed();});el('shareTab').addEventListener('click',async()=>{if(!audio)return;try{if(options.sharing){audio.stopCapture(1);options.sharing=false;}else{await audio.shareTab();options.sharing=!!audio.capture[1];}changed();}catch(error){text(error.message);}});
+el('sourceSelect').addEventListener('change',()=>{options.sourceId=el('sourceSelect').value;changed();});
+el('share').addEventListener('click',()=>{if(!options.sourceId){text('请先选择一个本机音源');return;}options.sharing=!options.sharing;changed();});
+async function toggleBrowserMusic(source){
+  if(!source||!joined||!audio||musicPending)return;
+  const current=audio;
+  musicPending=source;refreshControls();
+  try{
+    if(current.musicSource===source)current.stopCapture(1);
+    else await current.shareSource(source);
+  }finally{
+    if(audio===current){
+      musicPending=null;
+      options.sharing=!!current.musicSource;
+      changed();
+    }
+  }
+}
+for(const [id,source] of [['shareWindow','window'],['shareTab','browser']]){
+  el(id).addEventListener('click',()=>void toggleBrowserMusic(source).catch(error=>{
+    const message=error.name==='NotAllowedError'?'尚未选择要共享的音源。':error.message;
+    el('sourceStatus').textContent=message;
+  }));
+}
 if(media&&window.chrome?.webview)window.chrome.webview.addEventListener('message',({data})=>{
   if(data?.type==='showScreen'){document.documentElement.classList.toggle('showEmbeddedScreen');return;}
   if(data?.type!=='nativeMembers')return;

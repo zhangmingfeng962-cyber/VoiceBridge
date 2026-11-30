@@ -20,7 +20,9 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
     !origin||new URL(origin).hostname!=='preview.voicebridge-room.cn'&&!['localhost','127.0.0.1'].includes(new URL(origin).hostname)))
     throw Error('Preview requires its own origin, account service and registration invite');
   const preview=channel==='preview',roomLimit=preview?1:4;
-  const version=preview?'0.15.0-beta.1':'0.15.0',scheme=preview?'voicebridge-preview':'voicebridge';
+  const version=preview?'0.15.0-beta.2':'0.15.0',scheme=preview?'voicebridge-preview':'voicebridge';
+  const releasePath=preview?'download/v'+version:'latest/download';
+  const installer='https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/'+releasePath+'/VoiceBridgeSetup.exe';
   if(!valid(publishKeyHash,64))throw new Error('Configure PUBLISH_KEY_HASH. Never publish the sender key.');
   const rooms=new Map(),peers=new Map(),creationAttempts=new Map(),tickets=new Map(),joinAttempts=new Map(),transfers=new Map();let stopped=false,audioBytes=0,lastMetric=Date.now();
   const assets=new Map();for(const name of await readdir(new URL('./web/',import.meta.url)))if(/^[a-z0-9.-]+\.(html|js|css|ico|svg|png|webmanifest)$/.test(name))assets.set('/'+name,await readFile(new URL('./web/'+name,import.meta.url)));
@@ -92,7 +94,8 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
       }
       if(req.method==='GET'&&url.pathname==='/health'){json(res,200,{service:'VoiceBridge encrypted music relay',protocol:3,version:3,release:version,channel,roomLimit,desktopTransfer:true,cameraShare:true,authRequired,passwordLogin:true,publicRooms,rename:true,nativeControls:true,lobby:true,resume:true,resumeMs,idleRoomMs:idleMs,roomTimeLimit:null,ready:true,voiceRooms:true,screenShare:1,screenRelay:!!screenConfig.turn.length,codec:'opus',sampleRate:48000,musicBitrate:256000,frameMs:20});return;}
       if(req.method==='GET'&&(['/','/lobby','/login','/account'].includes(url.pathname)||/^\/rooms?\/[a-f0-9]{32}$/.test(url.pathname))){res.writeHead(200,{...headers,...(/^\/rooms?\//.test(url.pathname)?{'Permissions-Policy':'microphone=(self), camera=(self), display-capture=(self)'}:{}),'Content-Type':'text/html; charset=utf-8'});const page=url.pathname==='/'?'/home.html':url.pathname==='/lobby'?'/lobby.html':url.pathname==='/login'?'/login.html':url.pathname==='/account'?'/account.html':'/room.html';
-        res.end(assets.get(page).toString().replace('<html lang="zh-CN">','<html lang="zh-CN" data-channel="'+channel+'" data-scheme="'+scheme+'" data-version="'+version+'">'));return;}
+        const document=assets.get(page).toString().replace('<html lang="zh-CN">','<html lang="zh-CN" data-channel="'+channel+'" data-scheme="'+scheme+'" data-version="'+version+'">');
+        res.end(document.replaceAll('href="/downloads/VoiceBridgeSetup.exe"','href="'+installer+'"'));return;}
       if(req.method==='GET'&&assets.has(url.pathname)&&!url.pathname.endsWith('.html')){const extension=url.pathname.split('.').pop(),types={ico:'image/x-icon',png:'image/png',svg:'image/svg+xml',webmanifest:'application/manifest+json',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8'};res.writeHead(200,{...headers,'Content-Type':types[extension]||'application/octet-stream'});res.end(assets.get(url.pathname));return;}
       if(req.method==='POST'&&url.pathname==='/api/rooms'){
         const token=(req.headers.authorization||'').replace(/^Bearer /,''),authorized=valid(token,64)&&equal(hash(token),publishKeyHash);

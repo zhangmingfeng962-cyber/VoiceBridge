@@ -18,9 +18,10 @@ export function advanceWake(state,target,seconds){
   return {head,velocity,speed,acceleration};
 }
 export function wakeLift(index,state,count){
-  const hold=clamp(Math.abs(state.speed)/320,0,1),amp=hold*hold*(3-2*hold);
+  // Keep a detectable wake on short adjustments without increasing the resting bar height.
+  const hold=clamp(Math.abs(state.speed)/200,0,1),amp=Math.sqrt(hold)*(0.68+0.32*hold);
   const distance=index-state.head/100*(count-1);
-  const reach=1.5+(6-1.5)*amp;
+  const reach=2+(6-2)*amp;
   const radius=distance*(Math.sign(state.speed)||1)<0?reach*1.6:reach*.7;
   return Math.abs(distance)<radius?amp*Math.cos(Math.PI*distance/(2*radius))**2:0;
 }

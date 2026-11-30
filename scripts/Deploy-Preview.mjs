@@ -10,7 +10,7 @@ const hex=(value,n)=>typeof value==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').te
 if(process.platform!=='linux'||process.getuid?.()!==0||!hex(commit,40)||!hex(manifestHash,64)||
    !hex(inviteHash,64)||typeof feedSignature!=='string'||!/^[A-Za-z0-9+/=]{80,180}$/.test(feedSignature))
   throw Error('Use the verified preview deployment parameters on the existing ECS');
-const host='preview.voicebridge-room.cn',origin='https://'+host,publicIp='121.196.145.43',version='0.15.0-beta.1';
+const host='preview.voicebridge-room.cn',origin='https://'+host,publicIp='121.196.145.43',version='0.15.0-beta.2';
 const api='https://api.github.com/repos/zhangmingfeng962-cyber/VoiceBridge/';
 const node='/opt/voicebridge/runtime/node-v22.23.3-linux-x64/bin/node';
 const cache='/var/lib/voicebridge-preview-transfer',base='/opt/voicebridge-preview',accounts='/var/lib/voicebridge-preview/accounts';
@@ -116,16 +116,14 @@ const inherited=reference.split('\n').filter(line=>/^(MAIL_(ENABLED|USER|PASSWOR
 const environment=[...inherited,'PORT=3103','PUBLIC_ORIGIN='+origin,'PUBLIC_ROOM_CREATION=1','PUBLISH_KEY_HASH='+digest(randomBytes(32)),
  'AUTH_DATA_ROOT='+accounts,'VOICEBRIDGE_CHANNEL=preview','PREVIEW_INVITE_HASH='+inviteHash,
  'MAIL_FREE_REMAINING=60','MAIL_DAILY_LIMIT=10','SCREEN_VIDEO_BUDGET_BPS=2000000'].join('\n')+'\n';
-await fs.writeFile('/etc/voicebridge-preview/relay.env',environment,{mode:0o600});
-
-const unit='/etc/systemd/system/voicebridge-preview.service';
-await fs.writeFile(unit,[
+const envFile='/etc/voicebridge-preview/relay.env',unit='/etc/systemd/system/voicebridge-preview.service';
+const unitConfig=[
  '[Unit]','Description=VoiceBridge isolated preview','After=network-online.target nginx.service','',
  '[Service]','User=voicebridge-preview','Group=voicebridge-preview','WorkingDirectory='+relay,
  'EnvironmentFile=/etc/voicebridge-preview/relay.env','ExecStart='+node+' '+relay+'/preview-launcher.mjs',
  'Restart=on-failure','NoNewPrivileges=true','ProtectSystem=strict','ProtectHome=true','PrivateTmp=true',
  'ReadWritePaths='+accounts,'MemoryMax=512M','CPUWeight=20','','[Install]','WantedBy=multi-user.target',''
-].join('\n'),{mode:0o644});
+].join('\n');
 await fs.writeFile(relay+'/preview-launcher.mjs',[
  "import {startServer} from './server.mjs';",
  "const active=await startServer({host:'127.0.0.1'});",
@@ -140,8 +138,14 @@ if(!mainInfo.isFile()||mainInfo.uid!==0||!mainBefore.includes('server_name voice
    [...mainBefore.matchAll(httpBlock)].length!==1)throw Error('Unexpected VoiceBridge Nginx layout');
 const mainAfter=mainBefore.split('\n').some(line=>line.trim()===include.trim())?
   mainBefore:mainBefore.replace(httpBlock,line=>line+'\n'+include);
-let includeAdded=false,serviceStarted=false;
+let includeAdded=false,vhostChanged=false,serviceStarted=false,serviceFilesChanged=false;
 const serviceWasEnabled=spawnSync('systemctl',['is-enabled','--quiet','voicebridge-preview']).status===0;
+const serviceWasActive=spawnSync('systemctl',['is-active','--quiet','voicebridge-preview']).status===0;
+async function readOptional(file){
+  try{return await fs.readFile(file);}
+  catch(error){if(error.code==='ENOENT')return null;throw error;}
+}
+const oldUnit=await readOptional(unit),oldEnvironment=await readOptional(envFile);
 let old=null;
 try{old=await fs.readFile(conf,'utf8');if(!old.startsWith('# VoiceBridge isolated preview\n'))throw Error('Existing preview virtual host is not managed by this deployment');}
 catch(e){if(e.code!=='ENOENT')throw e;}
@@ -159,6 +163,7 @@ async function replaceMain(expected,value){
 }
 function reloadNginx(){run('nginx',['-t']);run('systemctl',['reload','nginx']);}
 async function writeConfig(value){
+  vhostChanged=true;
   await fs.writeFile(conf,value,{mode:0o644});
   if(!includeAdded&&mainBefore!==mainAfter){
     await fs.writeFile('/etc/voicebridge-preview/nginx-before-'+Date.now()+'.conf',mainBefore,{mode:0o600,flag:'wx'});
@@ -171,6 +176,17 @@ async function writeConfig(value){
 const stableHealth=()=>JSON.parse(run('curl',['-fsS','--max-time','10','--resolve','voicebridge-room.cn:443:127.0.0.1','https://voicebridge-room.cn/health']));
 const stableBefore=stableHealth();
 if(!stableBefore.ready||!stableBefore.release)throw Error('Stable health check failed before installing preview');
+if(serviceWasActive){
+  const deadline=Date.now()+90000;
+  while(run('ss',['-Htn','state','established','( sport = :3103 )']).trim()){
+    if(Date.now()>deadline)throw Error('Preview room is still active; retry after its members leave');
+    await new Promise(resolve=>setTimeout(resolve,2500));
+  }
+}
+async function restoreFile(file,previous,mode){
+  if(previous)await fs.writeFile(file,previous,{mode});
+  else await fs.rm(file,{force:true});
+}
 try{
   const cert='/etc/letsencrypt/live/'+host;
   try{await fs.access(cert+'/fullchain.pem');await fs.access(cert+'/privkey.pem');}
@@ -179,6 +195,9 @@ try{
     await writeConfig(httpConfig);
     run('certbot',['certonly','--webroot','-w',acme,'--cert-name',host,'-d',host,'--non-interactive','--reuse-key']);
   }
+  serviceFilesChanged=true;
+  await fs.writeFile(envFile,environment,{mode:0o600});
+  await fs.writeFile(unit,unitConfig,{mode:0o644});
   run('systemctl',['daemon-reload']);
   serviceStarted=true;
   run('systemctl',['enable','voicebridge-preview']);
@@ -211,9 +230,13 @@ try{
   console.log('Preview HTTPS ready',origin,version,manifest.sourceCommit);
 }catch(error){
   if(includeAdded)await replaceMain(mainAfter,mainBefore);
-  if(old!==null)await fs.writeFile(conf,old,{mode:0o644});
-  else await fs.rm(conf,{force:true});
-  reloadNginx();
-  if(serviceStarted&&!serviceWasEnabled)run('systemctl',['disable','--now','voicebridge-preview']);
+  if(vhostChanged){await restoreFile(conf,old,0o644);reloadNginx();}
+  if(serviceFilesChanged){
+    if(serviceStarted&&!serviceWasEnabled)run('systemctl',['disable','--now','voicebridge-preview']);
+    await restoreFile(unit,oldUnit,0o644);
+    await restoreFile(envFile,oldEnvironment,0o600);
+    run('systemctl',['daemon-reload']);
+    if(serviceStarted&&serviceWasActive)run('systemctl',['restart','voicebridge-preview']);
+  }
   throw error;
 }

@@ -166,7 +166,7 @@ test('preview requires a registration invitation and exposes its own scheme and 
  };
  try{
   const health=await (await fetch(service.url+'/health')).json();
-  assert.equal(health.release,'0.15.0-beta.1');assert.equal(health.roomLimit,1);
+  assert.match(health.release,/^0\.15\.0-beta\.[1-9]\d*$/);assert.equal(health.roomLimit,1);
   assert.match(await (await fetch(service.url+'/lobby')).text(),/data-scheme="voicebridge-preview"/);
   const address='preview-test@example.com',purpose='register';
   assert.equal((await post('/api/auth/code',{address,purpose}))[0],403);

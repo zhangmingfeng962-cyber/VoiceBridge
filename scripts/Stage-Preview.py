@@ -7,6 +7,7 @@ import os
 import tarfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -14,7 +15,7 @@ repo=os.environ['GITHUB_REPOSITORY']
 token=os.environ['GH_TOKEN']
 commit=os.environ['GITHUB_SHA']
 branch='voicebridge-0.15-preview'
-version='0.15.0-beta.1'
+version='0.15.0-beta.2'
 if repo!='zhangmingfeng962-cyber/VoiceBridge' or os.environ['GITHUB_REF']!='refs/heads/'+branch:
     raise SystemExit('Preview branch required')
 
@@ -33,6 +34,19 @@ def api(method,route,body=None):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+def upload_release_asset(release_id,name,data,media_type):
+    path='/repos/'+repo+'/releases/'+str(release_id)+'/assets?'+urllib.parse.urlencode({'name':name})
+    request=urllib.request.Request('https://uploads.github.com'+path,data=data,method='POST',headers={
+        'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Content-Type':media_type,
+        'User-Agent':'VoiceBridge-preview'
+    })
+    with urllib.request.urlopen(request,timeout=240) as response:
+        result=json.load(response)
+    if result.get('state')!='uploaded' or result.get('size')!=len(data):
+        raise RuntimeError('Incomplete GitHub release asset: '+name)
+    if result.get('digest') and result['digest']!='sha256:'+digest(data):
+        raise RuntimeError('GitHub release asset digest mismatch: '+name)
 
 folder=Path('artifacts/installer')
 setup,=folder.glob('*Setup.exe')
@@ -70,5 +84,20 @@ entries=[{'path':'deployment/preview-transfer.json','mode':'100644','type':'blob
          {'path':'deployment/preview-relay.gz','mode':'100644','type':'blob','sha':relay['blob']}]
 tree=api('POST','git/trees',{'base_tree':commit,'tree':entries})
 staged=api('POST','git/commits',{'message':'Stage verified preview assets [skip ci]','tree':tree['sha'],'parents':[commit]})
+setup_name='VoiceBridgeSetup.exe'
+source_name='VoiceBridge-v'+version+'-source.zip'
+notes=Path('docs/RELEASE-NOTES-'+version+'.md').read_text(encoding='utf-8')
+release=api('POST','releases',{
+    'tag_name':'v'+version,'target_commitish':commit,'name':'VoiceBridge '+version,
+    'body':notes,'draft':True,'prerelease':True,'make_latest':'false'
+})
+release_id=release['id']
+upload_release_asset(release_id,setup_name,setup.read_bytes(),'application/octet-stream')
+upload_release_asset(release_id,source_name,files[source_name].read_bytes(),'application/zip')
+checksums=''.join(metadata[name]['sha256']+'  '+name+'\n' for name in (setup_name,source_name))
+upload_release_asset(release_id,'SHA256SUMS.txt',checksums.encode('ascii'),'text/plain')
 api('PATCH','git/refs/heads/'+branch,{'sha':staged['sha'],'force':False})
-print(json.dumps({'stageCommit':staged['sha'],'sourceCommit':commit,'version':version}))
+published=api('PATCH','releases/'+str(release_id),{'draft':False,'prerelease':True,'make_latest':'false'})
+if published.get('draft') or not published.get('prerelease'):
+    raise RuntimeError('Release is not a public Beta')
+print(json.dumps({'stageCommit':staged['sha'],'sourceCommit':commit,'version':version,'release':published['html_url']}))

@@ -3,8 +3,9 @@ import {advanceWake,wakeLift} from './wake-motion.js';
 export {refreshSelectEffects};
 // SquishSwitch and WakeSlider interactions adapted to native controls.
 const tracks=new WeakMap();
-const switches='button:is(#microphone,#speakerToggle,#share,#shareTab,#noiseSuppression,#screenSound,#cameraStart,.memberListen)[aria-pressed]';
+const switches='button:is(#microphone,#speakerToggle,#share,#shareWindow,#shareTab,#noiseSuppression,#screenSound,#cameraStart,.memberListen)[aria-pressed]';
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+const atRest=head=>({head,velocity:0,speed:0,acceleration:0});
 
 function syncSwitch(button){
   if(!button.matches(switches))return;
@@ -19,7 +20,8 @@ function paintWave(track){
   const index=Math.round(track.state.head/100*(track.bars.length-1));
   for(const [i,bar] of track.bars.entries()){
     bar.classList.toggle('filled',i<=index);
-    bar.style.transform='scaleY('+(12/56+wakeLift(i,track.state,track.bars.length)*(1-12/56))+')';
+    const lift=wakeLift(i,track.state,track.bars.length);
+    bar.style.transform='scaleY('+(.20+.80*lift)+')';
   }
 }
 function renderWave(track,animated=false){
@@ -28,17 +30,18 @@ function renderWave(track,animated=false){
   if(target===track.target)return;
   track.target=target;track.handle.style.left=target+'%';
   if(!animated||reduced.matches||!track.state){
-    cancelAnimationFrame(track.frame);track.frame=0;track.state={head:target,velocity:0,speed:0,acceleration:0};paintWave(track);return;
+    cancelAnimationFrame(track.frame);track.frame=0;track.state=atRest(target);paintWave(track);return;
   }
   if(track.frame)return;
   let last=performance.now();
   const tick=now=>{
     track.frame=0;
     if(!input.isConnected)return;
-    if(reduced.matches){track.state={head:track.target,velocity:0,speed:0,acceleration:0};paintWave(track);return;}
+    if(reduced.matches){track.state=atRest(track.target);paintWave(track);return;}
     track.state=advanceWake(track.state,track.target,(now-last)/1000);last=now;
     paintWave(track);
     if(Math.abs(track.state.head-track.target)>.015||Math.abs(track.state.speed)>.45)track.frame=requestAnimationFrame(tick);
+    else {track.state=atRest(track.target);paintWave(track);}
   };
   track.frame=requestAnimationFrame(tick);
 }
@@ -53,9 +56,7 @@ function mountWave(input){
   const track={input,bars,handle};
   tracks.set(input,track);
   renderWave(track);
-  input.addEventListener('input',()=>renderWave(track,track.pointerActive),true);
-  input.addEventListener('pointerdown',()=>{track.pointerActive=true;});
-  for(const type of ['pointerup','pointercancel','blur'])input.addEventListener(type,()=>{track.pointerActive=false;});
+  input.addEventListener('input',()=>renderWave(track,true),true);
 }
 
 export function enhanceControls(root=document){

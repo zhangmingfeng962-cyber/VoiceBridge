@@ -1,12 +1,14 @@
 import {CameraView} from './camera-view.js';
 import {ScreenShare} from './screen.js';
+import {VideoZoom} from './video-zoom.js';
 const byId=id=>document.getElementById(id);
 const names={window:'软件窗口',monitor:'桌面／显示器',browser:'浏览器标签页'};
 
 export class ScreenView{
   constructor({send,sound,setSound,setVolume,setSource,setListening,audioPressure,memberSlot}){
     Object.assign(this,{send,sound,setSound,setVolume,setSource,setListening,audioPressure,memberSlot});this.engine=null;this.joined=false;this.state={owner:null};
-    this.cameras=new CameraView({send,displaySession:()=>this.engine?.session,displaySelecting:()=>!!this.engine?.selecting,audioPressure,memberSlot});
+    this.zoom=new VideoZoom();
+    this.cameras=new CameraView({send,displaySession:()=>this.engine?.session,displaySelecting:()=>!!this.engine?.selecting,audioPressure,memberSlot,zoom:this.zoom});
     byId('screenStart').onclick=()=>{if(!this.cameras.selecting)void this.engine?.select();};
     byId('screenChange').onclick=()=>{if(!this.cameras.selecting)void this.engine?.select(true);};
     byId('screenPause').onclick=()=>void this.engine?.pause();
@@ -19,11 +21,18 @@ export class ScreenView{
     byId('screenSoundGain').oninput=()=>{this.setVolume(Number(byId('screenSoundGain').value));this.syncSound();};
     byId('screenSource').onchange=()=>this.setSource(byId('screenSource').value);
     byId('screenListenGain').oninput=()=>{if(this.state.owner)this.setListening(this.state.owner,Number(byId('screenListenGain').value));this.syncSound();};
-    const stage=byId('screenStage');
-    const expand=()=>{if(!this.state.owner)return;this.collapsed=false;byId('screenPanel').classList.toggle('screenExpanded');this.render();};
-    const fullscreen=async()=>{if(!this.state.owner)return;try{if(document.fullscreenElement===stage)await document.exitFullscreen();else await stage.requestFullscreen();}catch{this.status('浏览器未允许全屏，可双击画面放大');}};
-    stage.ondblclick=event=>{if(!event.target.closest('button'))expand();};
-    stage.onkeydown=event=>{if(event.target!==stage)return;if(event.key==='Enter'){event.preventDefault();expand();}if(event.key.toLowerCase()==='f'){event.preventDefault();void fullscreen();}if(event.key==='Escape')byId('screenPanel').classList.remove('screenExpanded');};
+    const stage=byId('screenStage'),zoomButton=byId('screenZoom');
+    const expand=()=>{
+      if(!document.fullscreenElement)
+        this.zoom.show(zoomButton,byId('screenVideo'),this.state.self?'我的屏幕共享':this.state.name+' 的屏幕共享');
+    };
+    const fullscreen=async()=>{
+      if(!byId('screenFullscreen').disabled&&!await this.zoom.toggleFullscreen(stage))this.status('当前浏览器无法全屏。可点击画面放大。');
+    };
+    zoomButton.onclick=expand;
+    zoomButton.onkeydown=event=>{
+      if(event.key.toLowerCase()==='f'){event.preventDefault();fullscreen();}
+    };
     byId('screenCollapse').onclick=()=>{this.collapsed=!this.collapsed;this.render();};
     byId('screenFullscreen').onclick=()=>void fullscreen();
     document.addEventListener('fullscreenchange',()=>{const active=document.fullscreenElement===stage;byId('screenFullscreen').setAttribute('aria-pressed',String(active));byId('screenFullscreen').setAttribute('aria-label',active?'退出全屏':'全屏观看');byId('screenFullscreen').title=active?'退出全屏（Esc）':'全屏观看（F）';});
@@ -62,7 +71,7 @@ export class ScreenView{
     const source=byId('sourceSelect'),copy=byId('screenSource'),signature=[...source.options].map(o=>[o.value,o.textContent]);
     if(copy.dataset.items!==JSON.stringify(signature)){copy.replaceChildren(...[...source.options].map(o=>o.cloneNode(true)));copy.dataset.items=JSON.stringify(signature);}
     copy.value=value.sourceId;copy.disabled=!this.joined||!value.program||!value.ready;
-    byId('screenSoundHint').textContent=value.program?'选择一个程序作为共享声音。它与下方音乐共享使用同一通道，只发送一次；不会捕获整个系统声音。':'网页共享声音需另外选择其他浏览器标签页。共享桌面程序声音时请使用 Windows 客户端。';
+    byId('screenSoundHint').textContent=value.program?'选择一个程序作为共享声音。它与音乐共享使用同一通道。':'选择软件窗口并开启「共享应用音频」。也可在「我的音乐」分享标签页。';
     const listen=value.listening?.[this.state.owner]??100;
     if(document.activeElement!==byId('screenListenGain'))byId('screenListenGain').value=listen;
     byId('screenListenGainValue').textContent=listen+'%';
@@ -71,7 +80,7 @@ export class ScreenView{
     const s=this.state,own=!!s.owner&&s.self,other=!!s.owner&&!own,ready=this.joined&&s.supported;
     byId('screenPanel').classList.toggle('hasShare',!!s.owner);this.cameras.setDisplayVisible(!!s.owner&&(s.self||s.watching!==false));
     byId('screenStage').hidden=!s.owner||!!this.collapsed;byId('screenCollapse').hidden=!s.owner;byId('screenCollapse').textContent=this.collapsed?'展开预览':'收起预览';
-    if(!s.owner){this.collapsed=false;byId('screenPanel').classList.remove('screenExpanded');}
+    if(!s.owner)this.collapsed=false;
     const statusKey=!this.joined?'offline':!s.supported?'unsupported':s.session||'idle';if(this.statusKey!==statusKey){this.statusKey=statusKey;this.message='';}
     const compatible=typeof globalThis.RTCPeerConnection==='function',capture=!!navigator.mediaDevices?.getDisplayMedia;
     byId('screenStart').disabled=!ready||!!s.owner||s.selecting||!compatible||!capture;byId('screenStart').textContent=s.selecting?'正在选择画面…':'共享软件窗口／桌面';
@@ -86,10 +95,13 @@ export class ScreenView{
     byId('screenLive').textContent=s.owner?(s.paused?'已暂停':'共享中'):'未共享';byId('screenLive').classList.toggle('paused',!!s.paused);
     byId('screenViewers').textContent=s.owner?(s.viewers?.length||0)+' 人观看':'';
     const placeholder=!s.owner||s.paused||!this.hasVideo||other&&!s.watching;
+    byId('screenZoom').disabled=placeholder;
+    this.zoom.sync(byId('screenZoom'),placeholder?null:byId('screenVideo'));
     byId('screenOverlay').hidden=!placeholder;
     byId('screenOverlayTitle').textContent=!s.owner?'把画面分享给房间里的朋友':s.paused?'共享已暂停':other&&!s.watching?'你已停止观看':'正在连接画面…';
     byId('screenOverlayDetail').textContent=!s.owner?'选择软件窗口或显示器，朋友无需重新加入房间。':s.paused?'恢复共享后继续观看，声音由独立开关控制。':other&&!s.watching?'语音和音乐仍可继续，随时点击“观看画面”。':'网络连通后自动显示；你可以继续讲话和听音乐。';
-    for(const id of ['screenFullscreen','screenFit'])byId(id).disabled=!s.owner;
+    byId('screenFullscreen').disabled=!s.owner||!document.fullscreenEnabled;
+    byId('screenFit').disabled=!s.owner;
     const baseline=!this.joined?'进入房间后可以共享或观看画面。':!s.supported?'正在读取屏幕共享能力；旧版房间服务需要升级后才可共享。':!compatible?'此浏览器不支持实时视频，请使用新版 Edge 或 Chrome。':!s.owner?'尚无人共享。每次开始或更换来源，都由你在系统选择器中确认。':'正在连接画面…';
     byId('screenStatus').textContent=this.message||baseline;
     byId('screenRelay').textContent=ready?(s.relayAvailable?'支持跨网直连和服务器中继':'当前仅可尝试直连；公共屏幕中继尚未启用'):'';

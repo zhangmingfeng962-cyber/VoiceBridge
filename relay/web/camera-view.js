@@ -3,10 +3,10 @@ import {ScreenShare} from './screen.js';
 const el=id=>document.getElementById(id);
 
 export class CameraView {
-  constructor({send,displaySession,displaySelecting,audioPressure,memberSlot}) {
-    Object.assign(this,{send,displaySession,displaySelecting,audioPressure,memberSlot});
+  constructor({send,displaySession,displaySelecting,audioPressure,memberSlot,zoom}) {
+    Object.assign(this,{send,displaySession,displaySelecting,audioPressure,memberSlot,zoom});
     this.remote=new Map();
-    this.pending=new Map();
+    el('cameraLocalStage').onclick=()=>this.zoom.show(el('cameraLocalStage'),el('cameraPreview'),'我的摄像头');
     el('cameraStart').onclick=()=>{
       if(this.own?.stream||this.own?.selecting)this.own.stop();
       else if(!this.displaySelecting())void this.own?.select();
@@ -28,7 +28,8 @@ export class CameraView {
       onVideo:stream=>{
         this.preview=stream;
         const video=el('cameraPreview');
-        video.srcObject=stream;video.hidden=!stream;this.mountTiles();
+        video.srcObject=stream;video.hidden=!stream;el('cameraLocalStage').hidden=!stream;
+        this.zoom.sync(el('cameraLocalStage'),video);this.mountTiles();
         if(stream){
           void video.play().catch(()=>{});
           void this.refreshDevices();
@@ -70,7 +71,7 @@ export class CameraView {
     const own=cameras.find(camera=>camera.owner===this.id);
     if(own||this.own.state.owner)void this.own.receive(own||{type:'screen:state',owner:null});
     for(const [id,item] of this.remote)if(!ids.has(id)){
-      item.engine.close();item.tile.remove();this.remote.delete(id);
+      this.zoom.sync(item.stage,null);item.engine.close();item.tile.remove();this.remote.delete(id);
     }
     if(!this.remote.has(this.pinned))this.pinned=null;
     for(const state of cameras){
@@ -78,6 +79,7 @@ export class CameraView {
       const item=this.remote.get(state.owner)||this.addTile(state.owner);
       item.name.textContent=state.name;
       item.select.setAttribute('aria-label','观看 '+state.name+' 的摄像头');
+      item.stage.setAttribute('aria-label','放大 '+state.name+' 的摄像头');
       item.state=state;
       void item.engine.receive(state);
       if(this.pinned===state.owner&&state.viewers.includes(this.id)&&item.focusSession!==state.session){
@@ -88,27 +90,27 @@ export class CameraView {
     this.mountTiles();this.selectStreams();
   }
   mountTiles(){
-    const preview=el('cameraPreview'),own=this.preview&&this.memberSlot(this.id);
+    const preview=el('cameraLocalStage'),own=this.preview&&this.memberSlot(this.id);
     const host=own||el('cameraDeviceWrap');
     if(preview.parentElement!==host)host.prepend(preview);
     for(const [id,item] of this.remote){const slot=this.memberSlot(id)||el('cameraGallery');if(item.tile.parentElement!==slot)slot.append(item.tile);}
   }
   addTile(owner){
     const tile=document.createElement('article'),name=document.createElement('strong'),video=document.createElement('video'),
-      select=document.createElement('button'),full=document.createElement('button'),status=document.createElement('span'),stage=document.createElement('div');
+      select=document.createElement('button'),status=document.createElement('span'),stage=document.createElement('button');
     tile.className='cameraTile';name.className='cameraName';stage.className='cameraStage';
     video.autoplay=true;video.muted=true;video.playsInline=true;video.hidden=true;
-    select.type=full.type='button';select.className='mini cameraChoose';select.textContent='观看';
-    full.className='mini cameraFull';full.textContent='⛶';full.setAttribute('aria-label','全屏观看摄像头');full.hidden=true;
+    select.type=stage.type='button';select.className='mini cameraChoose';select.textContent='观看';
+    stage.hidden=true;stage.title='点击放大';stage.setAttribute('aria-haspopup','dialog');stage.setAttribute('aria-expanded','false');stage.setAttribute('aria-controls','mediaZoom');
     status.className='small cameraTileStatus';
-    const fullscreen=()=>{const request=document.fullscreenElement===stage?document.exitFullscreen():stage.requestFullscreen();void request.catch(()=>{});};
-    full.onclick=fullscreen;video.onclick=fullscreen;
+    stage.onclick=()=>{this.focus(owner);this.zoom.show(stage,video,item.name.textContent+' 的摄像头');};
     select.onclick=()=>this.focus(owner);
-    stage.append(video,full);tile.append(name,stage,status,select);el('cameraGallery').append(tile);
-    const item={tile,name,select,status,video,full,engine:null,state:null};
+    stage.append(video);tile.append(name,stage,status,select);el('cameraGallery').append(tile);
+    const item={tile,name,select,status,video,stage,engine:null,state:null};
     item.engine=this.makeEngine(owner,{
       onVideo:stream=>{
-        video.srcObject=stream;video.hidden=!stream;full.hidden=!stream;
+        video.srcObject=stream;video.hidden=!stream;stage.hidden=!stream;
+        this.zoom.sync(stage,video);
         if(stream)void video.play().catch(()=>{});
       },
       onMetrics:metric=>{
@@ -166,9 +168,10 @@ export class CameraView {
   resume(){this.own?.resume();for(const item of this.remote.values())item.engine.resume();}
   leave(){
     this.own?.close();this.own=null;this.hello=null;this.preview=null;this.pinned=null;
-    for(const item of this.remote.values()){item.engine.close();item.tile.remove();}
+    for(const item of this.remote.values()){this.zoom.sync(item.stage,null);item.engine.close();item.tile.remove();}
     this.remote.clear();
-    el('cameraPreview').hidden=true;el('cameraPreview').srcObject=null;this.mountTiles();el('cameraStatus').textContent='';
+    el('cameraLocalStage').hidden=true;el('cameraPreview').hidden=true;el('cameraPreview').srcObject=null;
+    this.zoom.sync(el('cameraLocalStage'),null);this.mountTiles();el('cameraStatus').textContent='';
     this.render();
   }
 }

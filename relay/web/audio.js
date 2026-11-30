@@ -1,4 +1,5 @@
 export class BrowserAudio{
+  musicSource=null;
   constructor(send,stats,status,runtime){this.runtime=runtime;if(runtime)runtime.oncodecerror=(kind,message)=>{this.stopCapture(kind);this.status(message);};this.send=send;this.onStats=stats;this.status=status;this.decoders=new Map();this.gains=new Map();this.capture=[null,null];this.captureRequests=[0,0];this.micEpoch=0;this.shareEpoch=0;this.pressed=false;this.networkConnected=true;this.options={microphone:false,noiseSuppression:true,microphoneGain:100,speakerGain:100,talkMode:'free',talkKey:86,autoBuffer:true,memberVoice:{},memberMusic:{}};}
   prepare(){
     if(this.context)return;
@@ -50,15 +51,37 @@ export class BrowserAudio{
     await this.addCapture(0,stream,request);
     if(request===this.captureRequests[0]&&this.capture[0]){this.options.microphone=true;this.updateGate();}
   }
-  async shareTab(){
-    if(!navigator.mediaDevices.getDisplayMedia)throw new Error('此浏览器不支持标签页音频共享，请用 Windows 客户端');
-    this.stopCapture(1);const request=this.captureRequests[1];
-    const stream=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'browser'},audio:{suppressLocalAudioPlayback:false},selfBrowserSurface:'exclude',systemAudio:'exclude',preferCurrentTab:false});
-    const track=stream.getVideoTracks()[0],handle=track.getCaptureHandle?.();
-    if(track.getSettings().displaySurface!=='browser'||/voicebridge/i.test(track.label)||handle?.origin===location.origin&&handle.handle==='voicebridge-room'||stream.getAudioTracks().length===0){stream.getTracks().forEach(t=>t.stop());throw new Error('请选择其他浏览器标签页，并勾选共享标签页音频；不能选择本房间或整个系统声音');}
-    if(request!==this.captureRequests[1]||!this.context){stream.getTracks().forEach(t=>t.stop());return;}
-    await this.addCapture(1,stream,request);
-    if(this.capture[1]?.stream===stream)track.onended=()=>{this.stopCapture(1);this.status('标签页音乐共享已停止');};
+  async shareSource(surface){
+    if(!navigator.mediaDevices?.getDisplayMedia)throw Error('此浏览器无法共享声音，请用 Windows 软件选程序');
+    const previous=this.captureRequests[1],application=surface==='window';
+    const stream=await navigator.mediaDevices.getDisplayMedia({
+      video:{displaySurface:surface},
+      audio:{suppressLocalAudioPlayback:false,...(application?{restrictOwnAudio:true}:{})},
+      windowAudio:application?'window':'exclude',systemAudio:'exclude',monitorTypeSurfaces:'exclude',
+      selfBrowserSurface:'exclude',surfaceSwitching:'exclude',preferCurrentTab:false
+    });
+    const stop=()=>stream.getTracks().forEach(track=>track.stop());
+    if(previous!==this.captureRequests[1]||!this.context){stop();return;}
+    const videos=stream.getVideoTracks(),sounds=stream.getAudioTracks(),video=videos[0],audio=sounds[0];
+    const handle=video?.getCaptureHandle?.();
+    // Chromium labels window-specific capture differently from the system-audio fallback.
+    const isolated=application?audio?.label==='Application Audio':
+      !/voicebridge/i.test(video?.label||'')&&!(handle?.origin===location.origin&&handle.handle==='voicebridge-room');
+    if(videos.length!==1||sounds.length!==1||video.readyState!=='live'||audio.readyState!=='live'||
+       video.getSettings().displaySurface!==surface||!isolated){
+      stop();
+      throw Error(application?'请选择「窗口」并开启「共享应用音频」。如果浏览器只有系统音频，请用 Windows 软件选程序。':'请选择其他浏览器标签页，并开启「共享标签页音频」。');
+    }
+    this.stopCapture(1);
+    await this.addCapture(1,stream,this.captureRequests[1]);
+    if(this.capture[1]?.stream!==stream)return;
+    this.musicSource=surface;
+    const ended=()=>{
+      if(this.capture[1]?.stream!==stream)return;
+      this.stopCapture(1);
+      this.status(application?'软件声音共享已停止':'标签页声音共享已停止');
+    };
+    for(const track of stream.getTracks())track.onended=ended;
   }
   async addCapture(kind,stream,request){
     const channels=kind?2:1,config={codec:'opus',sampleRate:48000,numberOfChannels:channels,bitrate:kind?256000:48000,opus:{format:'opus',frameDuration:20000}};
@@ -78,6 +101,6 @@ export class BrowserAudio{
   keyDown(code){if(code===this.options.talkKey&&!this.pressed){this.pressed=true;this.micEpoch++;this.updateGate();}}
   keyUp(){if(this.pressed){this.pressed=false;this.micEpoch++;this.updateGate();}}
   updateGate(){this.runtime?.configure({microphone:this.options.microphone,sharing:!!this.options.sharing,talkMode:this.options.talkMode,pressed:this.pressed,micEpoch:this.micEpoch,shareEpoch:this.shareEpoch});const capture=this.capture[0];if(capture)capture.node.port.postMessage({enabled:this.gate(),gain:this.options.microphoneGain/100,epoch:this.micEpoch});}
-  stopCapture(kind){this.captureRequests[kind]++;this.runtime?.stopCapture(kind);if(kind===0){this.micEpoch++;this.options.microphone=false;this.pressed=false;}else this.shareEpoch++;const capture=this.capture[kind];this.capture[kind]=null;if(!capture)return;capture.source.disconnect();capture.node.disconnect();if(capture.encoder&&capture.encoder.state!=='closed')capture.encoder.close();for(const track of capture.stream.getTracks()){track.onended=null;track.stop();}}
+  stopCapture(kind){this.captureRequests[kind]++;this.runtime?.stopCapture(kind);if(kind===0){this.micEpoch++;this.options.microphone=false;this.pressed=false;}else{this.shareEpoch++;this.musicSource=null;}const capture=this.capture[kind];this.capture[kind]=null;if(!capture)return;capture.source.disconnect();capture.node.disconnect();if(capture.encoder&&capture.encoder.state!=='closed')capture.encoder.close();for(const track of capture.stream.getTracks()){track.onended=null;track.stop();}}
   async stop(){this.stopCapture(0);this.stopCapture(1);for(const item of this.decoders.values())if(item.decoder.state!=='closed')item.decoder.close();this.decoders.clear();this.mixer?.disconnect();this.mixer=null;const old=this.context;if(old?.state==='running')this.notify(false);this.context=null;if(old){if(old.state==='running')await new Promise(resolve=>setTimeout(resolve,200));await old.close().catch(()=>{});}}
 }
