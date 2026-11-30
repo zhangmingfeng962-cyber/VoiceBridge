@@ -15,7 +15,7 @@ repo=os.environ['GITHUB_REPOSITORY']
 token=os.environ['GH_TOKEN']
 commit=os.environ['GITHUB_SHA']
 branch='voicebridge-0.15-preview'
-version='0.15.0-beta.2'
+version='0.15.1-beta.1'
 if repo!='zhangmingfeng962-cyber/VoiceBridge' or os.environ['GITHUB_REF']!='refs/heads/'+branch:
     raise SystemExit('Preview branch required')
 
@@ -66,13 +66,14 @@ with archive.open('wb') as output,gzip.GzipFile(fileobj=output,mode='wb',mtime=0
         with file.open('rb') as source:
             tar.addfile(info,source)
 packed=archive.read_bytes()
+chunk_size=12*1024*1024
 
 def upload(piece):
     blob=api('POST','git/blobs',{'encoding':'base64','content':base64.b64encode(piece).decode()})
     return {'blob':blob['sha'],'bytes':len(piece),'sha256':digest(piece)}
 
 with concurrent.futures.ThreadPoolExecutor(max_workers=3) as workers:
-    chunks=list(workers.map(upload,(packed[n:n+4194304] for n in range(0,len(packed),4194304))))
+    chunks=list(workers.map(upload,(packed[n:n+chunk_size] for n in range(0,len(packed),chunk_size))))
 relay=upload(base64.b64decode(Path('artifacts/offline-relay/source.b64').read_text()))
 manifest={
     'version':version,'sourceCommit':commit,'bytes':len(packed),'sha256':digest(packed),'files':metadata,

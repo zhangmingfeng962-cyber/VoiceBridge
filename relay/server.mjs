@@ -20,7 +20,7 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
     !origin||new URL(origin).hostname!=='preview.voicebridge-room.cn'&&!['localhost','127.0.0.1'].includes(new URL(origin).hostname)))
     throw Error('Preview requires its own origin, account service and registration invite');
   const preview=channel==='preview',roomLimit=preview?1:4;
-  const version=preview?'0.15.0-beta.2':'0.15.0',scheme=preview?'voicebridge-preview':'voicebridge';
+  const version=preview?'0.15.1-beta.1':'0.15.1',scheme=preview?'voicebridge-preview':'voicebridge';
   const releasePath=preview?'download/v'+version:'latest/download';
   const installer='https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/'+releasePath+'/VoiceBridgeSetup.exe';
   if(!valid(publishKeyHash,64))throw new Error('Configure PUBLISH_KEY_HASH. Never publish the sender key.');
