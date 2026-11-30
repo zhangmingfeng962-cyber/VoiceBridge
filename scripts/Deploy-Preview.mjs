@@ -132,29 +132,56 @@ await fs.writeFile(relay+'/preview-launcher.mjs',[
  "for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>void active.stop().then(()=>process.exit()));"
 ].join('\n'),{mode:0o644});
 
-const conf='/etc/nginx/conf.d/voicebridge-preview.conf',acme='/var/www/voicebridge-preview-acme';
+const conf='/etc/voicebridge-preview/nginx.conf',acme='/var/www/voicebridge-preview-acme';
+const main='/etc/nginx/nginx.conf',include='  include '+conf+';';
+const mainInfo=await fs.lstat(main),mainBefore=await fs.readFile(main,'utf8');
+const httpBlock=/^[ \t]*http[ \t]*\{[ \t]*$/gm;
+if(!mainInfo.isFile()||mainInfo.uid!==0||!mainBefore.includes('server_name voicebridge-room.cn;')||
+   [...mainBefore.matchAll(httpBlock)].length!==1)throw Error('Unexpected VoiceBridge Nginx layout');
+const mainAfter=mainBefore.split('\n').some(line=>line.trim()===include.trim())?
+  mainBefore:mainBefore.replace(httpBlock,line=>line+'\n'+include);
+let includeAdded=false,serviceStarted=false;
+const serviceWasEnabled=spawnSync('systemctl',['is-enabled','--quiet','voicebridge-preview']).status===0;
 let old=null;
 try{old=await fs.readFile(conf,'utf8');if(!old.startsWith('# VoiceBridge isolated preview\n'))throw Error('Existing preview virtual host is not managed by this deployment');}
 catch(e){if(e.code!=='ENOENT')throw e;}
 await fs.mkdir(acme,{recursive:true,mode:0o755});
 const httpConfig=['# VoiceBridge isolated preview','server {','  listen 80;','  server_name '+host+';',
- '  location ^~ /.well-known/acme-challenge/ { root '+acme+'; try_files $uri =404; }',
- '  location / { return 308 https://$host$request_uri; }','}',''].join('\n');
+ '  location ^~ /.well-known/acme-challenge/ { root '+acme+'; default_type text/plain; try_files $uri =404; }',
+ '  location / { return 308 '+origin+'$request_uri; }','}',''].join('\n');
+async function replaceMain(expected,value){
+  const temporary=main+'.preview-'+process.pid;
+  await fs.writeFile(temporary,value,{mode:mainInfo.mode&0o777,flag:'wx'});
+  try{
+    if(await fs.readFile(main,'utf8')!==expected)throw Error('Nginx configuration changed during deployment');
+    await fs.rename(temporary,main);
+  }finally{await fs.rm(temporary,{force:true});}
+}
+function reloadNginx(){run('nginx',['-t']);run('systemctl',['reload','nginx']);}
 async function writeConfig(value){
   await fs.writeFile(conf,value,{mode:0o644});
-  run('nginx',['-t']);
+  if(!includeAdded&&mainBefore!==mainAfter){
+    await fs.writeFile('/etc/voicebridge-preview/nginx-before-'+Date.now()+'.conf',mainBefore,{mode:0o600,flag:'wx'});
+    await replaceMain(mainBefore,mainAfter);
+    includeAdded=true;
+  }
   if(!run('nginx',['-T']).includes('server_name '+host+';'))throw Error('Preview virtual host is not included');
   run('systemctl',['reload','nginx']);
 }
+const stableHealth=()=>JSON.parse(run('curl',['-fsS','--max-time','10','--resolve','voicebridge-room.cn:443:127.0.0.1','https://voicebridge-room.cn/health']));
+const stableBefore=stableHealth();
+if(!stableBefore.ready||!stableBefore.release)throw Error('Stable health check failed before installing preview');
 try{
   const cert='/etc/letsencrypt/live/'+host;
   try{await fs.access(cert+'/fullchain.pem');await fs.access(cert+'/privkey.pem');}
   catch(e){
     if(e.code!=='ENOENT')throw e;
     await writeConfig(httpConfig);
-    run('certbot',['certonly','--webroot','-w',acme,'-d',host,'--non-interactive','--reuse-key']);
+    run('certbot',['certonly','--webroot','-w',acme,'--cert-name',host,'-d',host,'--non-interactive','--reuse-key']);
   }
-  run('systemctl',['daemon-reload']);run('systemctl',['enable','--now','voicebridge-preview']);
+  run('systemctl',['daemon-reload']);
+  serviceStarted=true;
+  run('systemctl',['enable','voicebridge-preview']);
   run('systemctl',['restart','voicebridge-preview']);
   let health;
   for(let attempt=0;attempt<25;attempt++){
@@ -164,17 +191,29 @@ try{
   if(health?.release!==version||health.channel!=='preview'||health.roomLimit!==1)throw Error('Preview is not ready');
   const tlsConfig=['limit_conn_zone $server_name zone=vb_beta_downloads:1m;','server {','  listen 443 ssl;',
     '  server_name '+host+';','  ssl_certificate '+cert+'/fullchain.pem;','  ssl_certificate_key '+cert+'/privkey.pem;',
+    '  ssl_protocols TLSv1.2 TLSv1.3;',
+    '  if ($host != '+host+') { return 444; }',
     '  client_max_body_size 1500k;',
     '  location ~ ^/(downloads|updates)/ { root '+pub+'; limit_conn vb_beta_downloads 2; limit_rate 256k; try_files $uri =404; }',
     '  location / { proxy_pass http://127.0.0.1:3103; proxy_http_version 1.1; proxy_set_header Host $host;',
-    '    proxy_set_header X-Real-IP $remote_addr; proxy_set_header Upgrade $http_upgrade;',
-    '    proxy_set_header Connection "upgrade"; proxy_read_timeout 3600s; }','}',''].join('\n');
+    '    proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-Proto $scheme;',
+    '    proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade;',
+    '    proxy_read_timeout 3600s; }','}',''].join('\n');
   await writeConfig(httpConfig+tlsConfig);
   const publicHealth=JSON.parse(run('curl',['-fsS','--max-time','10','--resolve',host+':443:127.0.0.1',origin+'/health']));
   if(publicHealth.release!==version||publicHealth.channel!=='preview')throw Error('Public preview HTTPS health mismatch');
+  const stableAfter=stableHealth();
+  if(!stableAfter.ready||stableAfter.release!==stableBefore.release)throw Error('Stable health check failed after installing preview');
+  const hook='/etc/letsencrypt/renewal-hooks/deploy/voicebridge-preview';
+  await fs.writeFile(hook,[
+    '#!/bin/sh','set -eu',"[ \"${RENEWED_LINEAGE:-}\" = '"+cert+"' ] || exit 0",'nginx -t','systemctl reload nginx',''
+  ].join('\n'),{mode:0o750});
   console.log('Preview HTTPS ready',origin,version,manifest.sourceCommit);
 }catch(error){
-  if(old!==null)await writeConfig(old);
-  else {await fs.unlink(conf).catch(()=>{});run('nginx',['-t']);run('systemctl',['reload','nginx']);run('systemctl',['stop','voicebridge-preview']);}
+  if(includeAdded)await replaceMain(mainAfter,mainBefore);
+  if(old!==null)await fs.writeFile(conf,old,{mode:0o644});
+  else await fs.rm(conf,{force:true});
+  reloadNginx();
+  if(serviceStarted&&!serviceWasEnabled)run('systemctl',['disable','--now','voicebridge-preview']);
   throw error;
 }
