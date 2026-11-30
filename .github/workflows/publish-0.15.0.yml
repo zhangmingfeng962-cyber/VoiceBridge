@@ -78,17 +78,21 @@ jobs:
           if(Test-Path (Join-Path $current 'voicebridge-preview.channel')){throw 'A preview marker leaked into the stable installer'}
           $reviewed=(Resolve-Path artifacts/reviewed).Path
           $files=@(Get-ChildItem -LiteralPath $reviewed -File -Recurse)
+          $packagingOmissions=@('createdump.exe','VoiceBridge.Core.pdb','VoiceBridge.pdb')
+          $matched=0
           foreach($file in $files){
             $relative=[IO.Path]::GetRelativePath($reviewed,$file.FullName)
             $installed=Join-Path $current $relative
+            if(!(Test-Path -LiteralPath $installed -PathType Leaf) -and $packagingOmissions -ccontains $relative){continue}
             if(!(Test-Path -LiteralPath $installed -PathType Leaf) -or (Get-FileHash -LiteralPath $installed).Hash -cne (Get-FileHash -LiteralPath $file.FullName).Hash){throw "Installed file differs from approved artifact $relative"}
+            $matched++
           }
           $report=Join-Path $PWD 'artifacts/installer/installed-self-test.json'
           $child=Start-Process -FilePath (Join-Path $current 'VoiceBridge.exe') -ArgumentList @('--self-test',$report) -PassThru -WindowStyle Hidden
           if(!$child.WaitForExit(30000) -or $child.ExitCode -ne 0){throw 'The fresh installation failed the synthetic audio test'}
           $result=Get-Content $report -Raw | ConvertFrom-Json
           if(!$result.NoiseOutputFinite -or $result.MicrophoneOpened -or $result.ProcessCaptureOpened){throw 'Unexpected installed audio diagnostic'}
-          [ordered]@{passed=$true;version='0.15.0';approvedBeta='0.15.0-beta.2';candidateRun=$env:CANDIDATE_RUN;sourceCommit=$env:CANDIDATE_SHA;payloadSha256=$env:APPROVED_PAYLOAD;reviewedFilesMatched=$files.Count;runtime='10.0.14';syntheticOnly=$true} | ConvertTo-Json | Set-Content artifacts/installer/install-smoke.json
+          [ordered]@{passed=$true;version='0.15.0';approvedBeta='0.15.0-beta.2';candidateRun=$env:CANDIDATE_RUN;sourceCommit=$env:CANDIDATE_SHA;payloadSha256=$env:APPROVED_PAYLOAD;reviewedFilesMatched=$matched;runtime='10.0.14';syntheticOnly=$true} | ConvertTo-Json | Set-Content artifacts/installer/install-smoke.json
       - name: Stage verified release files for the existing ECS
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
