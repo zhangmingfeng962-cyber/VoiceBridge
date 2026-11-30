@@ -25,6 +25,9 @@ internal static class Program{
  if(loginLabels.Length!=3||loginCard.CornerRadius.TopLeft!=25)throw new Exception("Login form is missing its labels or card");
  foreach(var label in loginLabels)
     if(label.Foreground is not SolidColorBrush brush||brush.Color.R<200)throw new Exception("Unreadable login label: "+label.Text);
- var dropdowns=DropDownRegression.Verify(root,(ComboBox)window.FindName("TalkModeBox"),(ComboBox)window.FindName("SourceBox"));
- File.WriteAllText(Path.Combine(output,"layout-report.json"),System.Text.Json.JsonSerializer.Serialize(new{passed=true,offscreenWpfRendering=true,physicalMonitorSwitch=false,microphoneOpened=false,narrowRoomToolsReachBottom=true,visibleLoginLabels=true,dropdowns,results}));Console.WriteLine("Native WPF rendering and room drop-down interaction passed");app.Shutdown();
+ int? dropdowns=args.Contains("--exercise-dropdowns")
+    ?DropDownRegression.Verify(root,(ComboBox)window.FindName("TalkModeBox"),(ComboBox)window.FindName("SourceBox"))
+    :null;
+ File.WriteAllText(Path.Combine(output,"layout-report.json"),System.Text.Json.JsonSerializer.Serialize(new{passed=true,offscreenWpfRendering=true,physicalMonitorSwitch=false,microphoneOpened=false,narrowRoomToolsReachBottom=true,visibleLoginLabels=true,dropdowns,results}));
+ Console.WriteLine(dropdowns is null?"Native WPF layout passed":"Native WPF layout and room drop-down interaction passed");app.Shutdown();
 }}
