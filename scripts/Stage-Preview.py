@@ -15,7 +15,7 @@ repo=os.environ['GITHUB_REPOSITORY']
 token=os.environ['GH_TOKEN']
 commit=os.environ['GITHUB_SHA']
 branch='voicebridge-0.15-preview'
-version='0.15.1-beta.1'
+version='0.16.0-beta.1'
 if repo!='zhangmingfeng962-cyber/VoiceBridge' or os.environ['GITHUB_REF']!='refs/heads/'+branch:
     raise SystemExit('Preview branch required')
 
