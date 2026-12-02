@@ -1,4 +1,5 @@
 import {currentUser} from './auth-client.js';
+import './uiverse-controls.js';
 
 const notice = document.getElementById('releaseNotice');
 if (notice && document.documentElement.dataset.channel === 'preview') {

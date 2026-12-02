@@ -1,8 +1,8 @@
 param(
     [ValidateSet('Preview','Stable')][string]$Channel='Preview',
-    [string]$Version='0.15.1-beta.1',
+    [string]$Version='0.16.0-beta.1',
     [string]$OutputDirectory='artifacts/installer',
-    [string]$Notes='docs/RELEASE-NOTES-0.15.1-beta.1.md',
+    [string]$Notes='docs/RELEASE-NOTES-0.16.0-beta.1.md',
     [string]$PayloadDirectory='artifacts/shared-app',
     [string]$ApprovedPayloadSha256
 )

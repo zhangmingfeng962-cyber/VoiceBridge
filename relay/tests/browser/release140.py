@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
 root=Path(os.environ.get('VB_BROWSER_EVIDENCE','artifacts/browser-verify'))
@@ -33,6 +34,11 @@ with sync_playwright() as playwright:
     errors=[]
     def page(context):
         item=context.new_page()
+        item.add_init_script("""document.addEventListener('DOMContentLoaded',()=>{
+          const style=document.createElement('style');
+          style.textContent='body > button, #fixtureCaptureNotice {display:none!important}';
+          document.head.append(style);
+        });""")
         if os.environ.get('VB_REQUIRE_RELAY'):
             item.add_init_script('''(() => {
               const Native=window.RTCPeerConnection;
@@ -52,10 +58,18 @@ with sync_playwright() as playwright:
         assert landing.evaluate('document.documentElement.scrollWidth===innerWidth')
         if width!=390:
             expect(landing.locator('.techTextReady')).to_be_visible()
+        download=landing.locator('a.vb-download')
+        expect(download).to_have_attribute('href', 'https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/latest/download/VoiceBridgeSetup.exe')
+        download.hover()
+        landing.wait_for_function("""() => document.querySelector('.vb-download-sweep').getBoundingClientRect().width>50""")
         landing.screenshot(path=str(root/f'home-{width}.png'),full_page=True)
         landing.get_by_role('link',name='房间大厅',exact=True).click()
         expect(landing.locator('#rooms')).to_be_visible()
         expect(landing.locator('#invitation')).to_be_visible()
+        entry=landing.locator('#openRoom')
+        entry.focus()
+        expect(entry).to_be_focused()
+        expect(entry.locator('.vb-enter-clip')).to_have_css('border-top-color','rgb(39, 195, 159)')
         landing.context.close()
     report['homeWidths']=[390,768,1440]
 
@@ -131,6 +145,13 @@ with sync_playwright() as playwright:
         return p
 
     a=fresh_member(1,True)
+    expect(a.locator('#screenPanel')).to_be_hidden()
+    expect(a.locator('#audioDock #cameraStart')).to_be_visible()
+    expect(a.locator('#audioDock #screenStart')).to_be_visible()
+    assert a.evaluate("""() => {
+      const ids=[...document.querySelectorAll('.vb-goo-art filter')].map(node=>node.id);
+      return ids.length>4&&ids.length===new Set(ids).size;
+    }""")
     a.locator('#audioSettings').click()
     mic_menu=a.get_by_role('combobox',name='真实麦克风',exact=True)
     mic_menu.press('ArrowDown')
@@ -192,16 +213,19 @@ with sync_playwright() as playwright:
         return stream;
       };
     }""")
-    screen.locator('#shareWindow').click()
-    expect(screen.locator('#shareWindow')).to_have_attribute('aria-checked','true')
+    music=screen.locator('#share')
+    music.click()
+    expect(music).to_have_attribute('aria-checked','true')
+    expect(music.locator('.vb-goo-bg')).to_have_css('fill','rgb(24, 104, 227)')
     expect(a.locator('.memberStatus',has_text='正在共享 软件声音')).to_be_visible()
     assert screen.evaluate('window.fixtureSoundOptions.windowAudio==="window" && window.fixtureSoundOptions.systemAudio==="exclude"')
-    screen.locator('#shareWindow').click()
-    expect(screen.locator('#shareWindow')).to_have_attribute('aria-checked','false')
+    music.click()
+    expect(music).to_have_attribute('aria-checked','false')
+    expect(music.locator('.vb-goo-bg')).to_have_css('fill','rgb(211, 211, 214)')
     screen.evaluate('window.nextWindowAudio="System Audio"')
-    screen.locator('#shareWindow').click()
+    music.click()
     expect(screen.locator('#sourceStatus')).to_contain_text('只有系统音频')
-    expect(screen.locator('#shareWindow')).to_have_attribute('aria-checked','false')
+    expect(music).to_have_attribute('aria-checked','false')
     assert screen.evaluate('window.fixtureLastShare.getTracks().every(track=>track.readyState==="ended")')
     report['programAudioOnlyAndSystemFallbackRejected']=True
 
@@ -216,15 +240,24 @@ with sync_playwright() as playwright:
     expect(b.locator('#cameraPreview')).to_be_visible(timeout=9000)
     expect(b.locator('#cameraDevice option[value=test-two]')).to_have_count(1)
     b.evaluate('window.previousCamera=document.querySelector("#cameraPreview").srcObject.getVideoTracks()[0]')
+    b.locator('#videoSettings').click()
     b.get_by_role('combobox',name='摄像头设备').click()
     b.get_by_role('option',name='合成摄像头 B').click()
     b.wait_for_function('()=>window.previousCamera.readyState==="ended"')
+    b.locator('#closeVideoSettings').click()
     expect(b.locator('#cameraPreview')).to_be_visible()
     expect(screen.locator('#screenVideo')).to_be_visible(timeout=9000)
     a.wait_for_function('()=>document.querySelector("#screenVideo").videoWidth>0',timeout=25000)
     screen.wait_for_function('()=>[...document.querySelectorAll(".cameraTile video")].filter(v=>v.videoWidth>0).length===2',timeout=25000)
-    expect(screen.locator('.memberHead .memberCamera .cameraTile video:visible')).to_have_count(2)
-    expect(a.locator('.memberHead #cameraPreview')).to_be_visible()
+    expect(screen.locator('.memberVisual .memberCamera .cameraTile video:visible')).to_have_count(2)
+    expect(a.locator('.memberVisual #cameraPreview')).to_be_visible()
+    for p in (a,screen):
+        assert p.evaluate("""() => [...document.querySelectorAll('.memberVisual:has(video:not([hidden]))')].every(visual=>{
+          const video=visual.querySelector('video').getBoundingClientRect();
+          const avatar=visual.querySelector('.memberIdentity').getBoundingClientRect();
+          const info=visual.nextElementSibling.getBoundingClientRect();
+          return avatar.left>video.left&&avatar.left-video.left<14&&avatar.bottom<video.bottom&&video.bottom-avatar.bottom<14&&info.left>=video.right;
+        })""")
     for p, selector in [(a,'#cameraLocalStage'),(screen,'.memberCamera .cameraStage'),(a,'#screenZoom')]:
         thumbnail=p.locator(selector).first
         width=thumbnail.bounding_box()['width']
@@ -245,6 +278,12 @@ with sync_playwright() as playwright:
     expect(a.locator('#screenZoom')).to_be_focused()
     report['selfCameraRemoteCameraScreenClickToZoom']=True
     screen.screenshot(path=str(root/'room-1440.png'),full_page=True)
+    assert screen.evaluate("""() => {
+      const workspace=document.querySelector('#roomWorkspace'),dock=document.querySelector('#audioDock');
+      return workspace.getBoundingClientRect().bottom<=dock.getBoundingClientRect().top;
+    }""")
+    screen.locator('#screenStage').scroll_into_view_if_needed()
+    screen.screenshot(path=str(root/'room-screen-1440.png'))
     for width in (768,390):
         screen.set_viewport_size({'width':width,'height':850})
         screen.screenshot(path=str(root/f'room-{width}.png'),full_page=True)
@@ -262,7 +301,7 @@ with sync_playwright() as playwright:
     expect(screen.locator('#onlineCount')).to_have_text('8 / 8 人')
     before=screen.context.request.get(origin+'/__stats').json()['testMembers'][0]['id']
     assert screen.context.request.post(origin+'/__drop').ok
-    screen.wait_for_function('()=>document.querySelector("#connectionBadge").textContent==="已连接"')
+    expect(screen.locator('#status')).to_contain_text('连接已恢复',timeout=15000)
     after=screen.context.request.get(origin+'/__stats').json()['testMembers'][0]['id']
     assert before==after
     report['fullRoomRecovery']=True
@@ -271,6 +310,43 @@ with sync_playwright() as playwright:
     stats=screen.context.request.get(origin+'/__stats').json()
     assert stats['frames']>0,stats
     report['syntheticAudioFrames']=stats['frames']
+
+    # Exercise the real one-time handoff from a website and then a .controls URL
+    # built by the same desktop connection. Both use the original member seat.
+    screen.get_by_role('combobox',name='音乐来源').click()
+    screen.get_by_role('option',name='Windows 程序列表').click()
+    expect(music).to_be_hidden()
+    program=screen.locator('#programLaunch')
+    expect(program).not_to_have_attribute('aria-disabled','true',timeout=12000)
+    link=urlsplit(program.get_attribute('href'))
+    result=screen.context.request.post(origin+'/__desktop-transfer',data={'ticket':link.path.rsplit('/',1)[1]})
+    assert result.ok,result.json()
+    expect(screen.locator('#sourceHint')).to_contain_text('本机检测到 2 个音源',timeout=15000)
+    assert screen.context.request.get(origin+'/__stats').json()['testMembers'][0]['id']==before
+    expect(screen.locator('#onlineCount')).to_have_text('8 / 8 人')
+    screen.get_by_role('combobox',name='音乐来源').click()
+    screen.get_by_role('option',name='合成播放器 A · 正在发声').click()
+    expect(music).to_be_enabled()
+    music.click()
+    expect(a.locator('.memberStatus',has_text='合成播放器 A')).to_be_visible()
+    assert screen.evaluate('window.fixtureSoundOptions.windowAudio==="window"')
+    opened=page(screen.context)
+    opened.goto(result.json()['url'])
+    opened.evaluate(fake_capture)
+    expect(opened.locator('#sourceHint')).to_contain_text('本机检测到 2 个音源')
+    expect(opened.locator('#cameraStart')).to_be_enabled()
+    expect(opened.locator('#screenStart')).to_be_enabled()
+    opened.locator('#cameraStart').click()
+    expect(opened.locator('#cameraPreview')).to_be_visible()
+    expect(a.locator('.memberCamera .cameraTile video')).not_to_have_count(0)
+    opened.locator('#screenStart').click()
+    expect(opened.locator('#screenVideo')).to_be_visible()
+    a.wait_for_function('()=>document.querySelector("#screenVideo").videoWidth>0',timeout=25000)
+    expect(opened.locator('#microphone')).to_have_attribute('aria-checked','true')
+    expect(a.locator('.memberStatus',has_text='合成播放器 A')).to_be_visible()
+    opened.locator('#screenStart').click()
+    expect(a.locator('#screenPanel')).to_be_hidden()
+    report['desktopOpenedBrowserAndNativeSources']=True
     report['pageErrors']=errors
     assert not errors,errors
     browser.close()

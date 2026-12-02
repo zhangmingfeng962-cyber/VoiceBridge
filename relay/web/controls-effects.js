@@ -1,20 +1,10 @@
 import {enhanceGlideSelect,refreshSelectEffects} from './glide-select.js';
 import {advanceWake,wakeLift} from './wake-motion.js';
 export {refreshSelectEffects};
-// SquishSwitch and WakeSlider interactions adapted to native controls.
+// WakeSlider interactions adapted to the range input.
 const tracks=new WeakMap();
-const switches='button:is(#microphone,#speakerToggle,#share,#shareWindow,#shareTab,#noiseSuppression,#screenSound,#cameraStart,.memberListen)[aria-pressed]';
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const atRest=head=>({head,velocity:0,speed:0,acceleration:0});
-
-function syncSwitch(button){
-  if(!button.matches(switches))return;
-  const pressed=button.getAttribute('aria-pressed');
-  if(pressed===null)return;
-  button.classList.add('squishSwitch');
-  button.setAttribute('role','switch');
-  button.setAttribute('aria-checked',pressed);
-}
 
 function paintWave(track){
   const index=Math.round(track.state.head/100*(track.bars.length-1));
@@ -62,9 +52,7 @@ function mountWave(input){
 export function enhanceControls(root=document){
   if(root.matches?.('select'))enhanceGlideSelect(root);
   root.querySelectorAll?.('select').forEach(enhanceGlideSelect);
-  if(root.matches?.(switches))syncSwitch(root);
   if(root.matches?.('input[type=range]'))mountWave(root);
-  root.querySelectorAll?.(switches).forEach(syncSwitch);
   root.querySelectorAll?.('input[type=range]').forEach(mountWave);
 }
 
@@ -78,9 +66,6 @@ export function refreshVolumeEffects(root=document){
 export function installControlEffects(){
   enhanceControls();
   new MutationObserver(records=>{
-    for(const record of records){
-      if(record.type==='attributes')syncSwitch(record.target);
-      else record.addedNodes.forEach(node=>enhanceControls(node));
-    }
-  }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-pressed']});
+    for(const record of records)record.addedNodes.forEach(node=>enhanceControls(node));
+  }).observe(document.body,{childList:true,subtree:true});
 }

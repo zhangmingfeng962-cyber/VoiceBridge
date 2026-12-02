@@ -131,7 +131,7 @@ internal sealed class RoomMediaPane : Grid, IDisposable
         if (Ready) SendMembers();
     }
 
-    public void ToggleScreen() => Post(new { type = "showScreen" });
+    public void FocusVideoControls() => Post(new { type = "showScreen" });
 
     private void SendMembers()
     {

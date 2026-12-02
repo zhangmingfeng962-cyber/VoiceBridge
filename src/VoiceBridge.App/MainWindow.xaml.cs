@@ -179,7 +179,13 @@ public partial class MainWindow : Window
     private async void ChangeMemberGain(string id,byte kind,float value)
     {await ApplyAsync(options=>{var voice=new Dictionary<string,float>(options.MemberVoice);var music=new Dictionary<string,float>(options.MemberMusic);if(kind==0)voice[id]=value;else music[id]=value;return options with{MemberVoice=voice,MemberMusic=music};});}
     private void Copy_Click(object sender,RoutedEventArgs e){if(room is not null){Clipboard.SetText(room.Invite.Link);StatusText.Text="房间邀请已复制。";}}
-    private void Open_Click(object sender,RoutedEventArgs e){if(room?.Connected!=true)return;if(mediaPane?.Ready==true){mediaPane.ToggleScreen();return;}if(screenWindow is null){screenWindow=new ScreenWindow(room,account){Owner=this};screenWindow.Closed+=(_,_)=>screenWindow=null;screenWindow.Show();}else screenWindow.Activate();}
+    private void Open_Click(object sender,RoutedEventArgs e)
+    {
+        if(room?.Connected!=true)return;
+        if(mediaPane?.Ready==true){Current_Click(sender,e);mediaPane.FocusVideoControls();return;}
+        if(screenWindow is null){screenWindow=new ScreenWindow(room,account){Owner=this};screenWindow.Closed+=(_,_)=>screenWindow=null;screenWindow.Show();}
+        else screenWindow.Activate();
+    }
     private void BrowserRoom_Click(object sender,RoutedEventArgs e){if(room?.Connected==true)Process.Start(new ProcessStartInfo(room.ControllerLink+(mediaPane?.Ready==true?".controls":"")){UseShellExecute=true});}
     private bool EnsureAccount(){if(signingIn){StatusText.Text="先完成登录，邀请会保留。";return false;}if(account.User is not null)return true;signingIn=true;try{return new AccountWindow(accountClient:account){Owner=this}.ShowDialog()==true;}finally{signingIn=false;}}
     private async void Account_Click(object sender,RoutedEventArgs e){new AccountWindow(account.User is not null,account){Owner=this}.ShowDialog();if(account.User is null&&room is not null)await LeaveAsync();else if(account.User is not null&&pendingInvite is {} invitation){pendingInvite=null;await JoinTargetAsync(invitation);}}
@@ -200,7 +206,9 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender,CancelEventArgs e){if(exiting)return;e.Cancel=true;SaveNickname();if(profile.Read().CloseToTray){Hide();tray?.ShowBackgroundNotice();}else _=RequestExitAsync();}
     private void RefreshRoom()
     {
-        bool active=room?.SessionActive==true;MicButton.IsEnabled=SpeakerButton.IsEnabled=LeaveButton.IsEnabled=CopyButton.IsEnabled=CurrentRoomButton.IsEnabled=OpenButton.IsEnabled=active;
+        bool active=room?.SessionActive==true;MicButton.IsEnabled=SpeakerButton.IsEnabled=LeaveButton.IsEnabled=CopyButton.IsEnabled=CurrentRoomButton.IsEnabled=active;
+        VideoDock.Visibility=active?Visibility.Visible:Visibility.Collapsed;
+        OpenButton.IsEnabled=BrowserRoomButton.IsEnabled=room?.Connected==true;
         if(room is null){ConnectionText.Text="还没有加入房间";MicButton.Content="麦克风：关";ToggleStyle(MicButton,false);ManageButton.Visibility=Visibility.Collapsed;return;}
         if(!NicknameBox.IsKeyboardFocusWithin&&room.Name!=NicknameBox.Text)NicknameBox.Text=room.Name;
         mediaPane?.Refresh();var audio=room.Audio;var options=audio.Options;

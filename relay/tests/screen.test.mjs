@@ -62,6 +62,46 @@ test('current desktop control page owns screen capability; replacement/disconnec
   }finally{await ctx.close();}
 });
 
+test('browser controls and embedded view share one video slot without interrupting active capture or desktop audio',async()=>{
+  const ctx=await setup();
+  try{
+    const r=await room(ctx.service),desktop=await join(ctx,r,'desktop',{nativeControls:true}),viewer=await join(ctx,r,'browser',{videoVersion:2});
+    const capability={memberId:desktop.id,controlToken:desktop.controlToken,videoVersion:2,videoHandoff:true};
+    const embedded=await join(ctx,r,'media',capability);
+    await embedded.next(m=>m.type==='screen:hello');
+    const original=await claim(embedded);
+    desktop.send({type:'flags',microphone:true,music:true});
+    const browser=await join(ctx,r,'controller',{...capability,controlOnly:true});
+    await browser.next(m=>m.type==='screen:standby');
+    assert.equal(ctx.service.screens.state(r.id).session,original);
+
+    viewer.send({type:'screen:activate'});desktop.send({type:'screen:activate'});
+    browser.send({type:'screen:stop',session:original});
+    browser.send({type:'ping'});
+    await browser.next(m=>m.type==='pong');
+    assert.equal(ctx.service.screens.state(r.id).session,original);
+
+    browser.send({type:'screen:activate'});
+    await browser.next(m=>m.type==='screen:hello'&&m.cameras);
+    await embedded.next(m=>m.type==='screen:standby');
+    assert.equal(ctx.service.screens.state(r.id).owner,null);
+    browser.send({type:'screen:claim',cameraOwner:desktop.id,requestId:'camera',mode:'balanced',surface:'camera'});
+    const camera=await browser.next(m=>m.type==='screen:claimed'&&m.cameraOwner===desktop.id);
+    await viewer.next(m=>m.type==='screen:cameras'&&m.cameras.some(share=>share.session===camera.session));
+    assert.equal(ctx.service.peers.size,2);
+
+    browser.socket.close();
+    await embedded.next(m=>m.type==='screen:hello');
+    assert.equal(ctx.service.screens.cameras.has(desktop.id),false);
+    assert.equal(ctx.service.peers.get(desktop.id).microphone,true);
+    assert.equal(ctx.service.peers.get(desktop.id).music,true);
+
+    const nextBrowser=await join(ctx,r,'controller',{...capability,controlOnly:true});
+    await nextBrowser.next(m=>m.type==='screen:hello'&&m.cameras);
+    assert.ok(await claim(nextBrowser));
+  }finally{await ctx.close();}
+});
+
 test('ICE messages use a separate rate budget and never enter the audio packet path',async()=>{
   const ctx=await setup();try{
     const r=await room(ctx.service),a=await join(ctx,r),b=await join(ctx,r),session=await claim(a);b.send({type:'screen:watch',session});const {link}=await b.next(m=>m.type==='screen:watching');

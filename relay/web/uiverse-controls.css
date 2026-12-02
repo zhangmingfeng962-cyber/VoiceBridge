@@ -1,0 +1,117 @@
+/* From Uiverse.io by mrhyddenn - https://uiverse.io/mrhyddenn/tricky-baboon-12
+   MIT License, Copyright (c) mrhyddenn
+   From Uiverse.io by Navarog21 - https://uiverse.io/Navarog21/ordinary-rat-19
+   MIT License, Copyright (c) Navarog21 (Arkiweez)
+   From Uiverse.io by njesenberger - https://uiverse.io/njesenberger/friendly-otter-40
+   MIT License, Copyright (c) njesenberger (Nicolas Jesenberger) */
+
+a.vb-download {
+  display:inline-flex; position:relative; align-items:stretch;
+  padding:7px; font-size:14px; font-weight:700; line-height:1.25;
+  text-decoration:none; white-space:nowrap; text-transform:uppercase;
+}
+.vb-download::before,.vb-download::after {
+  content:""; position:absolute; inset-inline:0; height:calc(50% - 5px);
+  border:1px solid #7d8082; transition:inset .15s ease;
+}
+.vb-download::before { top:0; border-bottom:0; }
+.vb-download::after { bottom:0; border-top:0; }
+.vb-download:active::before,.vb-download:active::after { inset-inline:3px; }
+.vb-download:active::before { top:3px; }
+.vb-download:active::after { bottom:3px; }
+.vb-download-panel {
+  position:relative; overflow:hidden; display:grid; place-items:center;
+  padding:9px 15px; min-height:30px; background:#0f1923; color:#fff;
+}
+.vb-download-panel::before,.vb-download-panel::after {
+  content:""; position:absolute; background:#0f1923;
+}
+.vb-download-panel::before { inset:0 auto auto 0; width:2px; height:2px; }
+.vb-download-panel::after { inset:auto 0 0 auto; width:4px; height:4px; transition:background .2s ease; }
+.vb-download-sweep {
+  position:absolute; inset:0 auto -1px -8px; width:0;
+  background:#ff4655; transform:skewX(-15deg); transition:width .2s ease;
+}
+.vb-download-label { position:relative; }
+.vb-download:is(:hover,:focus-visible) .vb-download-sweep { width:calc(100% + 15px); }
+.vb-download:is(:hover,:focus-visible) .vb-download-panel::after { background:#fff; }
+
+button.vb-enter {
+  position:relative; display:inline-grid; place-items:center; flex:none;
+  width:11em; height:4em; margin-inline:17px; padding:0;
+  border:0; border-radius:0; background:transparent;
+  color:#ddebf0; font-size:13px; font-weight:700; letter-spacing:.04em;
+}
+button.vb-enter:disabled { color:#aaa; opacity:.55; }
+.vb-enter-label { position:relative; z-index:1; }
+.vb-enter-clip {
+  --entry-edge:#2761c3;
+  position:absolute; inset:0; overflow:hidden; border:5px double var(--entry-edge);
+  box-shadow:inset 0 0 15px #195480;
+  clip-path:polygon(30% 0%,70% 0%,100% 30%,100% 70%,70% 100%,30% 100%,0% 70%,0% 30%);
+}
+.vb-enter-arrow {
+  position:absolute; top:35%; width:11%; height:30%;
+  background:#2761c3; transition:left .2s,background-color .2s;
+}
+.vb-enter-arrow-left { left:-13.5%; clip-path:polygon(100% 0,100% 100%,0 50%); }
+.vb-enter-arrow-right { left:102%; clip-path:polygon(100% 49%,0 0,0 100%); }
+.vb-enter-corner {
+  position:absolute; width:4em; height:4em; background:#2761c3;
+  box-shadow:inset 1px 1px 8px #2781c3; transform:scale(1) rotate(45deg);
+  transition:transform .2s;
+}
+.vb-enter-tl { top:-1.96em; left:-3em; --corner-delay:.05s; }
+.vb-enter-tr { top:-1.98em; left:91%; --corner-delay:.15s; }
+.vb-enter-br { top:45%; left:88%; --corner-delay:.25s; }
+.vb-enter-bl { top:2.1em; left:-2.15em; --corner-delay:.35s; }
+.vb-enter:not(:disabled):is(:hover,:focus-visible) .vb-enter-arrow-right {
+  background:#27c39f; left:-15%; animation:vb-enter-arrow-right .6s ease-in-out both infinite alternate;
+}
+.vb-enter:not(:disabled):is(:hover,:focus-visible) .vb-enter-arrow-left {
+  background:#27c39f; left:103%; animation:vb-enter-arrow-left .6s ease-in-out both infinite alternate;
+}
+.vb-enter:not(:disabled):is(:hover,:focus-visible) .vb-enter-corner {
+  transform:scale(1.25) rotate(45deg);
+  animation:vb-enter-corner .1s ease-in-out var(--corner-delay) both,vb-enter-corner-shadow .2s linear .4s both;
+}
+.vb-enter:not(:disabled):is(:hover,:focus-visible) .vb-enter-clip {
+  --entry-edge:#27c39f; animation:vb-enter-clip .2s ease-in-out .55s both;
+}
+@keyframes vb-enter-corner { from { background:#2781c3; } to { background:#27c39f; } }
+@keyframes vb-enter-corner-shadow { from { box-shadow:1px 1px 5px #27c39f; } to { box-shadow:0 0 2px #27c39f; } }
+@keyframes vb-enter-clip { to { box-shadow:inset 0 0 32px #27c39f; } }
+@keyframes vb-enter-arrow-left { to { transform:translateX(10px); } }
+@keyframes vb-enter-arrow-right { to { transform:translateX(-10px); } }
+
+button.vb-gooSwitch {
+  --goo-on:#1868e3; --goo-off:#d3d3d6;
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:38px; color:var(--text,#f5f5f2); background:#111; border:1px solid #565656;
+  white-space:nowrap; line-height:1.25;
+}
+button.vb-gooSwitch[aria-checked="true"] { background:#132640; border-color:#508fe7; }
+button.vb-gooSwitch:disabled { background:#191919; border-color:#353535; color:#aaa; }
+.vb-gooSwitch:disabled .vb-goo-art { opacity:.43; }
+.vb-goo-art {
+  display:block; width:auto; height:var(--goo-height,1.5em); aspect-ratio:292 / 142;
+  flex:none; overflow:visible; pointer-events:none;
+}
+.vb-goo-bg,.vb-goo-mark-on,.vb-goo-mark-off { transition:fill .4s; }
+.vb-goo-bg,.vb-goo-mark-on { fill:var(--goo-off); }
+.vb-goo-mark-off { fill:#eaeaec; }
+.vb-goo-bridge { transition:transform .6s; }
+.vb-goo-knob { transform-box:fill-box; transform-origin:center; transition:transform .45s; backface-visibility:hidden; }
+.vb-goo-right,.vb-gooSwitch[aria-checked="true"] .vb-goo-left { transform:scale(0); }
+.vb-gooSwitch[aria-checked="true"] :is(.vb-goo-bg,.vb-goo-mark-off) { fill:var(--goo-on); }
+.vb-gooSwitch[aria-checked="true"] .vb-goo-mark-on { fill:#fff; }
+.vb-gooSwitch[aria-checked="true"] .vb-goo-bridge { transform:translateX(150px); }
+.vb-gooSwitch[aria-checked="true"] .vb-goo-right { transform:scale(1); }
+.vb-gooSwitch .vb-goo-label { overflow:hidden; text-overflow:ellipsis; }
+@media (pointer:coarse) {
+  a.vb-download,button.vb-gooSwitch { min-height:44px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  :is(.vb-download,.vb-enter,.vb-gooSwitch) *, .vb-download::before, .vb-download::after,
+  .vb-download-panel::after { animation:none!important; transition:none!important; }
+}

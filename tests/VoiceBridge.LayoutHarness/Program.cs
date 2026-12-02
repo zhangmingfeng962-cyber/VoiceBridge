@@ -3,11 +3,13 @@ internal static class Program{
 [STAThread] static void Main(string[] args){
  Velopack.VelopackApp.Build().SetAutoApplyOnStartup(false).Run();var app=new App();app.InitializeComponent();var window=new MainWindow(new ProfileStore(Path.Combine(Path.GetTempPath(),"VoiceBridge-layout-only.json")));var root=(DockPanel)window.Content;window.Content=null;root.Background=Brushes.Black;root.SetValue(TextElement.FontFamilyProperty,window.FontFamily);root.SetValue(TextElement.FontSizeProperty,14d);root.SetValue(TextElement.ForegroundProperty,window.Foreground);
  ((Grid)window.FindName("LobbyView")).Visibility=Visibility.Collapsed;((Grid)window.FindName("RoomView")).Visibility=Visibility.Visible;((TextBlock)window.FindName("ViewTitle")).Text="界面验证 · 合成数据";((TextBlock)window.FindName("ViewHint")).Text="仅检查布局，没有麦克风、音乐或网络采集";
+ ((FrameworkElement)window.FindName("VideoDock")).Visibility=Visibility.Visible;
+ string[] videoButtons=["OpenButton","BrowserRoomButton"];
  var members=Enumerable.Range(0,8).Select(i=>new MemberRow(new RoomMember(i.ToString("x32"),i==1?"较长昵称的合成成员用于检查换行":"合成成员 "+(i+1),true,true,false,false,""),i==0,true,(_,_,_)=>{})).ToArray();((ItemsControl)window.FindName("MemberList")).ItemsSource=members;
  ((ComboBox)window.FindName("SourceBox")).ItemsSource=new[]{new AudioSource("synthetic","合成音源 · 无设备采集",false,[])};((ComboBox)window.FindName("SourceBox")).SelectedIndex=0;((TextBlock)window.FindName("SourceCountText")).Text="1 个合成音源";
  var output=Path.GetFullPath(args[0]);Directory.CreateDirectory(output);var results=new List<object>();foreach(double scale in new[]{1d,1.25,1.5,2d}){
  VisualTreeHelper.SetRootDpi(root,new DpiScale(scale,scale));root.Width=1060;root.Height=730;root.Measure(new Size(1060,730));root.Arrange(new Rect(0,0,1060,730));root.UpdateLayout();
- var controls=new Dictionary<string,Rect>();foreach(string name in new[]{"MicButton","TalkModeBox","MicGainSlider","SpeakerGainSlider","LeaveButton","MusicButton","MusicGainSlider"}){var e=(FrameworkElement)window.FindName(name);var at=e.TransformToAncestor(root).Transform(new Point());var rect=new Rect(at,new Size(e.ActualWidth,e.ActualHeight));if(rect.Left<0||rect.Top<0||rect.Right>1061||rect.Bottom>731||rect.Width<1)throw new Exception("Control outside rendered root: "+name);controls[name]=rect;}
+ var controls=new Dictionary<string,Rect>();foreach(string name in new[]{"MicButton","TalkModeBox","MicGainSlider","SpeakerGainSlider","LeaveButton","MusicButton","MusicGainSlider"}.Concat(videoButtons)){var e=(FrameworkElement)window.FindName(name);var at=e.TransformToAncestor(root).Transform(new Point());var rect=new Rect(at,new Size(e.ActualWidth,e.ActualHeight));if(rect.Left<0||rect.Top<0||rect.Right>1061||rect.Bottom>731||rect.Width<1)throw new Exception("Control outside rendered root: "+name);controls[name]=rect;}
  int width=(int)Math.Ceiling(1060*scale),height=(int)Math.Ceiling(730*scale);var bitmap=new RenderTargetBitmap(width,height,96*scale,96*scale,PixelFormats.Pbgra32);bitmap.Render(root);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using(var file=File.Create(Path.Combine(output,"native-dpi-"+(scale*100).ToString("0")+".png")))encoder.Save(file);results.Add(new{scale,pixels=new[]{width,height},actualDpi=VisualTreeHelper.GetDpi(root).PixelsPerDip,controls});}
  var scroll=(ScrollViewer)window.FindName("RoomToolsScroll");
  var manage=(Button)window.FindName("ManageButton");manage.Visibility=Visibility.Visible;
@@ -17,6 +19,11 @@ internal static class Program{
  if(Math.Abs(scroll.VerticalOffset-scroll.ScrollableHeight)>1)throw new Exception("Unable to reach end of room tools");
  var managementRect=new Rect(manage.TransformToAncestor(root).Transform(new Point()),manage.RenderSize);
  if(managementRect.Bottom>580||managementRect.Width<1)throw new Exception("Bottom room controls are obscured");
+ foreach(var name in videoButtons){
+  var button=(Button)window.FindName(name);
+  var rect=new Rect(button.TransformToAncestor(root).Transform(new Point()),button.RenderSize);
+  if(rect.Bottom>580||rect.Right>800||rect.Width<1)throw new Exception("The narrow window obscures "+name);
+ }
  var login=new VoiceBridge.App.Accounts.AccountWindow();
  var loginRoot=(DockPanel)login.Content;
  var loginCard=(Border)((ScrollViewer)loginRoot.Children[1]).Content;

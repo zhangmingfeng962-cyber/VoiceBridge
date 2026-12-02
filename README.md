@@ -1,6 +1,6 @@
-# VoiceBridge 0.15.1 · 游戏连麦与音乐房间
+# VoiceBridge 0.16.0 · 游戏连麦与音乐房间
 
-[官网](https://voicebridge-room.cn/) · [下载 Windows 安装版](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/download/v0.15.1/VoiceBridgeSetup.exe) · [GitHub Release](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/tag/v0.15.1)
+[官网](https://voicebridge-room.cn/) · [下载 Windows 安装版](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/download/v0.16.0/VoiceBridgeSetup.exe) · [GitHub Release](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/tag/v0.16.0)
 
 [测试网站](https://preview.voicebridge-room.cn/) · [测试与发布顺序](docs/PREVIEW-0.15.0.md)
 
@@ -11,8 +11,8 @@
 1. 下载安装版，按提示为当前 Windows 用户安装。无需额外安装 .NET 或虚拟声卡。
 2. 首次验证邮箱并设置密码、昵称和头像，以后用邮箱与密码登录，默认记住登录状态 30 天。新密码最少 6 个字符，至少包含字母、数字、符号中的两类。创建房间并填写房间名。只有勾选“公开到房间大厅”才会对大厅访客开放；私密房间使用完整邀请加入。
 3. 入房后自动开麦，网页首次使用时需要授权。一个账号在同一房间占一个席位。底部可关麦、切换自由发言/全局按键说话，调整麦克风与房间收听音量；成员卡片分别调节每人的人声与音乐。
-4. 播放目标程序，在「我的音乐」选择音源后共享。支持应用音频的网页浏览器可以直接选择软件窗口。Windows 软件会列出可独立采集的程序。
-5. 默认点击关闭窗口会收起到托盘并继续连麦，可在设置中改为直接退出。使用“退出房间”离开，或托盘“退出程序”结束运行。在软件或网页打开「房间画面」可开启摄像头、共享屏幕或观看其他成员。每位成员同时发送一路画面，房间支持多路摄像头和一路屏幕共享。关闭画面面板后，Windows 原生连麦继续运行。
+4. 播放目标程序，在「我的音乐」选择音源后共享。网页可选软件窗口或浏览器标签页。选择「Windows 程序列表」并连接同账号软件后，可在网页上选择发声程序。
+5. 默认点击关闭窗口会收起到托盘并继续连麦，可在设置中改为直接退出。使用「退出房间」离开，或托盘「退出程序」结束运行。网页底部声音栏可开启摄像头和共享屏幕。软件底栏的「摄像头／屏幕」可定位画面开关，「浏览器房间」可打开同一房间。每位成员同时发送一路画面，房间支持多路摄像头和一路屏幕共享。
 6. 公开大厅可搜索、刷新和直接加入，房主管理入口支持改名、停止公开和移出成员。房主离开会转交管理权，活跃房间不限时，全员离开 30 分钟后回收。最多 4 房间、每房间 8 人。
 
 ## 更新与下载
@@ -36,6 +36,6 @@
 
 更新验证公钥可随源码公开。签名私钥仅放在受限发布环境，绝不能上传 GitHub、放进客户端或服务公开目录。没有 Windows 商业代码签名证书，更新清单签名不等于 Windows Authenticode 签名。
 
-0.15.1 修复了 Windows 房间展开「自由发言」或「音乐来源」时可能闪退的问题。正式安装包使用 0.15.1-beta.1 的已核对文件。[更新说明](docs/RELEASE-NOTES-0.15.1.md) · [正式安装验证](https://github.com/zhangmingfeng962-cyber/VoiceBridge/actions/runs/46436260591)
+0.16.0 恢复了从 Windows 客户端打开的网页房间里的摄像头和屏幕共享，并更新音乐来源、画面卡片和按钮动效。正式安装包使用 0.16.0-beta.1 的已核对应用文件。[更新说明](docs/RELEASE-NOTES-0.16.0.md)
 
 网页同一标签页在 90 秒内刷新时，会自动恢复身份、关麦和音量；明确退出后不会自动返回。浏览器限制自动播放时，点击“恢复浏览器声音”继续收听。按键说话不会恢复按住状态，音乐和屏幕来源需要重新选择。
