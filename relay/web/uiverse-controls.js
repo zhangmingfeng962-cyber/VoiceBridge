@@ -1,73 +1,125 @@
-/* From Uiverse.io by mrhyddenn - https://uiverse.io/mrhyddenn/tricky-baboon-12
-   MIT License, Copyright (c) mrhyddenn
-   From Uiverse.io by Navarog21 - https://uiverse.io/Navarog21/ordinary-rat-19
-   MIT License, Copyright (c) Navarog21 (Arkiweez)
-   From Uiverse.io by njesenberger - https://uiverse.io/njesenberger/friendly-otter-40
-   MIT License, Copyright (c) njesenberger (Nicolas Jesenberger) */
+/*
+From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/thin-duck-22
+MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
 
-const span=className=>Object.assign(document.createElement('span'),{className});
+From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/wonderful-squid-57
+MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
 
-export function decorateRoomEntry(button,text=button.textContent.trim()){
-  if(button.classList.contains('vb-enter')){
-    button.querySelector('.vb-enter-label').textContent=text;
-    return;
+From Uiverse.io by mobinkakei - https://uiverse.io/mobinkakei/great-skunk-8
+MIT License, Copyright (c) mobinkakei (Mobeen)
+
+From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/average-jellyfish-29
+MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
+
+From Uiverse.io by reglobby - https://uiverse.io/reglobby/slimy-parrot-21
+MIT License, Copyright (c) reglobby (murphyy)
+*/
+
+const icons={
+  logout:`<svg viewBox="0 0 512 512"><path d="M377.9 105.9L500.7 228.7c7.2 7.2 11.3 17.1 11.3 27.3s-4.1 20.1-11.3 27.3L377.9 406.1c-6.4 6.4-15 9.9-24 9.9c-18.7 0-33.9-15.2-33.9-33.9l0-62.1-128 0c-17.7 0-32-14.3-32-32l0-64c0-17.7 14.3-32 32-32l128 0 0-62.1c0-18.7 15.2-33.9 33.9-33.9c9 0 17.6 3.6 24 9.9zM160 96L96 96c-17.7 0-32 14.3-32 32l0 256c0 17.7 14.3 32 32 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32l-64 0c-53 0-96-43-96-96L0 128C0 75 43 32 96 32l64 0c17.7 0 32 14.3 32 32s-14.3 32-32 32z"/></svg>`,
+  download:`<svg viewBox="0 0 384 512" height="1em"><path d="M169.4 470.6c12.5 12.5 32.8 12.5 45.3 0l160-160c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L224 370.8 224 64c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 306.7L54.6 265.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3l160 160z"/></svg>`,
+  speaker:`<svg viewBox="0 0 75 75" stroke="#fff" stroke-width="5"><path d="M39.389 13.769 22.235 28.606H6v19.093h15.989l17.4 15.051z" fill="#fff" stroke-linejoin="round"/><path d="M48 27.6a19.5 19.5 0 0 1 0 21.4M55.1 20.5a30 30 0 0 1 0 35.6M61.6 14a38.8 38.8 0 0 1 0 48.6" fill="none" stroke-linecap="round"/></svg>`,
+  muted:`<svg viewBox="0 0 75 75" stroke="#fff" stroke-width="5"><path d="m39 14-17 15H6v19h16l17 15z" fill="#fff" stroke-linejoin="round"/><path d="m49 26 20 24m0-24-20 24" fill="none" stroke-linecap="round"/></svg>`,
+  login:`<svg viewBox="0 0 24 24"><path d="m15.626 11.769a6 6 0 1 0 -7.252 0 9.008 9.008 0 0 0 -5.374 8.231 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 9.008 9.008 0 0 0 -5.374-8.231zm-7.626-4.769a4 4 0 1 1 4 4 4 4 0 0 1 -4-4zm10 14h-12a1 1 0 0 1 -1-1 7 7 0 0 1 14 0 1 1 0 0 1 -1 1z"/></svg>`
+};
+const iconTemplates=new Map();
+const span=(className,text='')=>Object.assign(document.createElement('span'),{className,textContent:text});
+const decorative=element=>{element.setAttribute('aria-hidden','true');return element;};
+
+function icon(name,className){
+  let template=iconTemplates.get(name);
+  if(!template){
+    template=document.createElement('template');
+    template.innerHTML=icons[name];
+    iconTemplates.set(name,template);
   }
-  const label=span('vb-enter-label'),clip=span('vb-enter-clip');
-  const arrows=['left','right'].map(side=>span('vb-enter-arrow vb-enter-arrow-'+side));
-  label.textContent=text;
-  clip.append(...['tl','tr','br','bl'].map(side=>span('vb-enter-corner vb-enter-'+side)));
-  for(const visual of [clip,...arrows])visual.setAttribute('aria-hidden','true');
-  button.classList.add('vb-enter');
-  button.replaceChildren(label,clip,...arrows);
+  const svg=decorative(template.content.firstElementChild.cloneNode(true));
+  svg.setAttribute('class',className);
+  svg.setAttribute('focusable','false');
+  return svg;
+}
+
+function slideTrack(){
+  const track=decorative(span('vb-slide-track'));
+  track.append(span('vb-slide-indicator'));
+  return track;
+}
+
+const entryViews=new WeakMap();
+export function decorateRoomEntry(button,text){
+  let view=entryViews.get(button);
+  if(!view){
+    view={caption:span('vb-slide-label'),title:button.textContent.trim()};
+    entryViews.set(button,view);
+    button.classList.add('vb-enter');
+    button.replaceChildren(slideTrack(),view.caption);
+  }
+  if(text!==undefined)view.title=text;
+  view.caption.textContent=button.getAttribute('aria-busy')==='true'?'正在加入…':view.title;
+}
+
+export function setRoomEntryBusy(button,busy){
+  if(busy)button.setAttribute('aria-busy','true');
+  else button.removeAttribute('aria-busy');
+  decorateRoomEntry(button);
 }
 
 function decorateDownload(link){
-  const panel=span('vb-download-panel'),sweep=span('vb-download-sweep'),label=span('vb-download-label');
-  label.textContent=link.textContent.trim();
-  sweep.setAttribute('aria-hidden','true');
-  panel.append(sweep,label);
+  const tooltip=decorative(span('vb-download-tip','下载 Windows 版'));
   link.classList.add('vb-download');
-  link.replaceChildren(panel);
+  link.setAttribute('aria-label','下载 Windows 安装版');
+  link.replaceChildren(icon('download','vb-download-arrow'),decorative(span('vb-download-tray')),tooltip);
 }
 
-const switchArt=`
-  <svg class="vb-goo-art" viewBox="0 0 292 142" aria-hidden="true" focusable="false">
-    <defs>
-      <filter>
-        <feGaussianBlur stdDeviation="10" result="blur" in="SourceGraphic"/>
-        <feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7" type="matrix" in="blur"/>
-      </filter>
-    </defs>
-    <path class="vb-goo-bg" d="M71 142C31.7878 142 0 110.212 0 71C0 31.7878 31.7878 0 71 0C110.212 0 119 30 146 30C173 30 182 0 221 0C260 0 292 31.7878 292 71C292 110.212 260.212 142 221 142C181.788 142 173 112 146 112C119 112 110.212 142 71 142Z"/>
-    <rect class="vb-goo-mark-on" rx="6" height="64" width="12" y="39" x="64"/>
-    <path class="vb-goo-mark-off" fill-rule="evenodd" d="M221 91C232.046 91 241 82.0457 241 71C241 59.9543 232.046 51 221 51C209.954 51 201 59.9543 201 71C201 82.0457 209.954 91 221 91ZM221 103C238.673 103 253 88.6731 253 71C253 53.3269 238.673 39 221 39C203.327 39 189 53.3269 189 71C189 88.6731 203.327 103 221 103Z"/>
-    <g fill="#fff">
-      <rect class="vb-goo-bridge" rx="29" height="58" width="116" y="42" x="13"/>
-      <rect class="vb-goo-knob vb-goo-left" rx="58" height="114" width="114" y="14" x="14"/>
-      <rect class="vb-goo-knob vb-goo-right" rx="58" height="114" width="114" y="14" x="164"/>
-    </g>
-  </svg>`;
-let filterNumber=0;
-const toggleLabels=new WeakMap();
-let switchTemplate;
+function decorateLogin(link){
+  const content=span('vb-login-inner');
+  content.append(icon('login','vb-login-icon'),span('vb-login-label',link.textContent.trim()));
+  link.classList.add('vb-login');
+  link.replaceChildren(content);
+}
 
-export function setToggle(button,label,on){
-  let caption=toggleLabels.get(button);
-  if(!caption){
-    if(!switchTemplate){
-      switchTemplate=document.createElement('template');
-      switchTemplate.innerHTML=switchArt;
-    }
-    const art=switchTemplate.content.firstElementChild.cloneNode(true),filter=art.querySelector('filter');
-    filter.id='vb-goo-filter-'+(++filterNumber);
-    art.querySelector('g').setAttribute('filter','url(#'+filter.id+')');
-    caption=span('vb-goo-label');
-    button.classList.add('vb-gooSwitch');
-    button.setAttribute('role','switch');
-    button.removeAttribute('aria-pressed');
-    button.replaceChildren(art,caption);
-    toggleLabels.set(button,caption);
+export function showProfileLink(link,nickname){
+  link.classList.remove('vb-login');
+  link.href='/account';
+  link.textContent=nickname;
+}
+
+function decorateLogout(button){
+  const sign=decorative(span('vb-logout-sign'));
+  sign.append(icon('logout','vb-logout-icon'));
+  const label=span('vb-logout-label',button.textContent.trim());
+  button.classList.add('vb-logout');
+  button.replaceChildren(sign,label);
+}
+
+export function setLogoutBusy(button,busy){
+  button.disabled=busy;
+  if(busy)button.setAttribute('aria-busy','true');
+  else button.removeAttribute('aria-busy');
+  button.querySelector('.vb-logout-label').textContent=busy?'正在退出…':'退出登录';
+}
+
+const toggleLabels=new WeakMap();
+function mountToggle(button,variant){
+  const label=span('vb-switch-label');
+  let art;
+  if(variant==='speaker'){
+    art=decorative(span('vb-speaker-disc'));
+    art.append(icon('speaker','vb-speaker-waves'),icon('muted','vb-speaker-muted'));
+    button.classList.add('vb-speaker-switch');
+  }else{
+    art=slideTrack();
+    button.classList.add('vb-slide-switch');
   }
+  button.setAttribute('role','switch');
+  button.removeAttribute('aria-pressed');
+  button.replaceChildren(art,label);
+  toggleLabels.set(button,label);
+  return label;
+}
+
+export function setToggle(button,label,on,variant='slide'){
+  const caption=toggleLabels.get(button)||mountToggle(button,variant);
   if(caption.textContent!==label)caption.textContent=label;
   const checked=String(on);
   if(button.getAttribute('aria-checked')!==checked)button.setAttribute('aria-checked',checked);
@@ -75,5 +127,7 @@ export function setToggle(button,label,on){
 
 if(typeof document!=='undefined'){
   document.querySelectorAll('[data-installer]').forEach(decorateDownload);
-  document.querySelectorAll('[data-room-entry]').forEach(decorateRoomEntry);
+  document.querySelectorAll('[data-room-entry]').forEach(button=>decorateRoomEntry(button));
+  document.querySelectorAll('[data-login-entry]').forEach(decorateLogin);
+  document.querySelectorAll('[data-logout]').forEach(decorateLogout);
 }

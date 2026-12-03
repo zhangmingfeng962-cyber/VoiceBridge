@@ -1,7 +1,7 @@
 import {DesktopLaunch} from './desktop-launch.js';
 import {desktopScheme} from './release-channel.js';
 import {installControlEffects,refreshVolumeEffects,refreshSelectEffects} from './controls-effects.js';
-import {decorateRoomEntry,setToggle} from './uiverse-controls.js';
+import {decorateRoomEntry,setRoomEntryBusy,setToggle} from './uiverse-controls.js';
 import {currentUser,loginRedirect,accountApi} from './auth-client.js';
 import {RoomRuntime,RuntimeSocket} from './room-runtime.js';
 import {RoomCrypto} from './crypto.js';
@@ -72,7 +72,7 @@ const desktopLaunch=new DesktopLaunch({
     void join();
   }
 });
-function enabled(value){for(const id of controlIds)el(id).disabled=!value;el('saveNickname').disabled=false;el('join').disabled=value;el('join').hidden=value;el('leave').disabled=!value;}
+function enabled(value){for(const id of controlIds)el(id).disabled=!value;el('saveNickname').disabled=false;setRoomEntryBusy(el('join'),false);el('join').disabled=value;el('join').hidden=value;el('leave').disabled=!value;}
 function refreshMusicControls(){
   const select=el('sourceSelect'),share=el('share'),capture=!!navigator.mediaDevices?.getDisplayMedia;
   const nativePicker=!paired&&musicMode==='program',playing=paired?options.sharing:!!audio?.musicSource;
@@ -93,7 +93,7 @@ function refreshMusicControls(){
   el('sourceStatus').textContent=musicNotice||(audio?.musicSource==='window'?'正在共享所选软件的声音':audio?.musicSource==='browser'?'正在共享所选标签页的声音':'');
 }
 function refreshControls(){
-  setToggle(el('speakerToggle'),options.speakerGain>0?'收听：开':'收听：关',options.speakerGain>0);
+  setToggle(el('speakerToggle'),options.speakerGain>0?'收听：开':'收听：关',options.speakerGain>0,'speaker');
   setToggle(el('microphone'),micPending?'正在开启（点击取消）':options.microphone?'麦克风：开':'麦克风：关',options.microphone);
   setToggle(el('noiseSuppression'),options.noiseSuppression?'麦克风降噪：开':'麦克风降噪：关',options.noiseSuppression);
   for(const [id,name] of [['micGain','microphoneGain'],['speakerGain','speakerGain'],['musicGain','musicGain']]){if(document.activeElement!==el(id))el(id).value=options[name];el(id+'Value').textContent=Math.round(options[name])+'%';}
@@ -111,7 +111,7 @@ function applyGains(){
     const card=cards.get(member.id);
     if(!card)continue;
     const listening=(options.memberVoice[member.id]??100)>0;
-    setToggle(card.querySelector('.memberListen'),listening?'人声收听：开':'人声收听：关',listening);
+    setToggle(card.querySelector('.memberListen'),listening?'人声收听：开':'人声收听：关',listening,'speaker');
     for(const [kind,field] of [[0,'memberVoice'],[1,'memberMusic']]){
       const value=options[field]?.[member.id]??100;
       const input=card.querySelector(`[data-kind="${kind}"]`),out=card.querySelector(`[data-value="${kind}"]`);
@@ -253,7 +253,7 @@ async function handleState(message,current,connection=connectionId){if(connectio
 }
 let pendingNickname=null,joining=false,micPending=false,lastFlags=null;
 export async function join(fromGesture=false){
-  if(joined||socket||joining)return;joining=true;el('join').disabled=true;
+  if(joined||socket||joining)return;joining=true;el('join').disabled=true;setRoomEntryBusy(el('join'),true);
   let startingAudio=null;
   try{
   if(!paired){
@@ -278,7 +278,11 @@ export async function join(fromGesture=false){
     if(current!==epoch)return;openSocket(current);
   }catch(error){if(current===epoch)await leave(error.message||'无法开启房间音频');}
   }catch(error){text(error.message||'无法开启房间音频');}
-  finally{if(startingAudio&&startingAudio!==audio&&startingAudio.context)await startingAudio.stop();joining=false;if(!joined&&!socket)el('join').disabled=false;}
+  finally{
+    if(startingAudio&&startingAudio!==audio&&startingAudio.context)await startingAudio.stop();
+    joining=false;
+    if(!joined&&!socket){el('join').disabled=false;setRoomEntryBusy(el('join'),false);}
+  }
 }
 function networkLost(ws,code=1006){
   if(socket!==ws)return;ws.cleanup?.();socket=null;wireEpoch++;ws.onclose=null;ws.onmessage=null;try{ws.close(4008,'Reconnecting');}catch{}
@@ -434,8 +438,21 @@ el('audioSettings').onclick=()=>el('settingsDialog').showModal();el('closeSettin
 el('manageRoom').onclick=()=>{if(!roomInfo||roomInfo.ownerId!==selfId)return;el('managedName').value=roomInfo.name;el('managedPublic').checked=roomInfo.public;el('manageDialog').showModal();};
 el('closeManage').onclick=()=>el('manageDialog').close();
 el('saveRoom').onclick=()=>{if(socket?.readyState!==WebSocket.OPEN)return;socket.send(JSON.stringify({type:'room:update',name:el('managedName').value,public:el('managedPublic').checked,publicKey:el('managedPublic').checked?key:undefined}));el('manageDialog').close();};
-async function refreshRoomLobby(){try{lobbyRooms=await getRooms();filterRoomLobby();el('roomLobbyStatus').textContent=lobbyRooms.length+' 个公开房间';}catch(error){el('roomLobbyStatus').textContent=error.message+'，当前连麦继续。';}}
-function filterRoomLobby(){const query=el('roomSearch').value.trim().toLocaleLowerCase();renderRooms(el('lobbyRooms'),lobbyRooms.filter(r=>(r.name+' '+r.ownerName).toLocaleLowerCase().includes(query)),async id=>{if(joined&&id===room){el('hideLobby').click();return;}if(joined&&!confirm('进入其他房间将离开当前房间，是否切换？'))return;await leave('正在切换房间',true);await openRoom(publicLink(id));});}
+let switchingRoom=false;
+async function refreshRoomLobby(){try{lobbyRooms=await getRooms();if(!switchingRoom){filterRoomLobby();el('roomLobbyStatus').textContent=lobbyRooms.length+' 个公开房间';}}catch(error){if(!switchingRoom)el('roomLobbyStatus').textContent=error.message+'，当前连麦继续。';}}
+function filterRoomLobby(){
+  if(switchingRoom)return;
+  const query=el('roomSearch').value.trim().toLocaleLowerCase();
+  renderRooms(el('lobbyRooms'),lobbyRooms.filter(r=>(r.name+' '+r.ownerName).toLocaleLowerCase().includes(query)),switchRoom);
+}
+async function switchRoom(id,button){
+  if(switchingRoom)return;
+  if(joined&&id===room){el('hideLobby').click();return;}
+  if(joined&&!confirm('进入其他房间将离开当前房间，是否切换？'))return;
+  switchingRoom=true;button.disabled=true;setRoomEntryBusy(button,true);el('roomLobbyStatus').textContent='';
+  try{await leave('正在切换房间',true);await openRoom(publicLink(id));}
+  catch(error){switchingRoom=false;button.disabled=false;setRoomEntryBusy(button,false);el('roomLobbyStatus').textContent=error.message;}
+}
 el('showLobby').onclick=event=>{event.preventDefault();el('roomWorkspace').hidden=true;el('roomLobby').hidden=false;void refreshRoomLobby();};el('hideLobby').onclick=()=>{el('roomWorkspace').hidden=false;el('roomLobby').hidden=true;};el('roomSearch').oninput=filterRoomLobby;
 
 document.addEventListener('change',event=>{

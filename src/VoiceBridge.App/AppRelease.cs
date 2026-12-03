@@ -5,7 +5,7 @@ namespace VoiceBridge.App;
 
 internal static class AppRelease
 {
-    public const string BaseVersion = "0.16.0";
+    public const string BaseVersion = "0.16.1";
     public const string PreviewOrigin = "https://preview.voicebridge-room.cn";
     public const string StableOrigin = "https://voicebridge-room.cn";
 
