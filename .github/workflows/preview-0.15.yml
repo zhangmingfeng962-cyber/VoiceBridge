@@ -51,7 +51,7 @@ jobs:
           node scripts/Build-OfflineRelay.mjs artifacts/offline-relay
       - uses: actions/upload-artifact@v4
         with:
-          name: VoiceBridge-0.16.0-beta.1
+          name: VoiceBridge-0.16.1-beta.1
           compression-level: 3
           retention-days: 10
           path: |
@@ -63,7 +63,7 @@ jobs:
             artifacts/source/*.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: VoiceBridge-0.16.0-reviewed-payload
+          name: VoiceBridge-0.16.1-reviewed-payload
           retention-days: 14
           path: artifacts/shared-app/
       - name: Stage verified Beta files for the independent HTTPS host

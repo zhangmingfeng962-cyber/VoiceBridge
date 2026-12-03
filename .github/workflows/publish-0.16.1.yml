@@ -1,0 +1,157 @@
+name: Publish approved VoiceBridge 0.16.1
+on:
+  push:
+    branches: [voicebridge-0.16.1-release]
+    paths: ['.github/workflows/publish-0.16.1.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  release:
+    if: github.repository == 'zhangmingfeng962-cyber/VoiceBridge' && github.ref == 'refs/heads/voicebridge-0.16.1-release'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: write
+    env:
+      CANDIDATE_RUN: '47041382062'
+      CANDIDATE_SHA: 'b519ef2caba80fb4cd7de1c9c8beb94478b99781'
+      APPROVED_BUILD_MANIFEST: '2642aedbcea21374a3c77f9698aea204a4ceff8997e2e5c63c9f19961aa35935'
+      OLD_FULL_SHA: '29c1b809cd4a38c3426f2a833cb5ad57aa120400cd2be6d30b863d39177376a8'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Confirm the approved Beta.1 build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $run=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:CANDIDATE_RUN" | ConvertFrom-Json
+          if($run.head_sha -cne $env:CANDIDATE_SHA -or $run.conclusion -ne 'success'){throw 'Approved Beta Actions run differs'}
+      - uses: actions/download-artifact@v4
+        with:
+          name: VoiceBridge-0.16.1-reviewed-payload
+          path: artifacts/reviewed
+          run-id: 47041382062
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: VoiceBridge-0.16.1-beta.1
+          path: artifacts/approved-preview
+          run-id: 47041382062
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Match the installed Beta build manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $file='artifacts/approved-preview/installer/build-manifest.json'
+          if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:APPROVED_BUILD_MANIFEST){throw 'Preview build manifest differs from the deployed Beta'}
+          $reviewed=Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+          if($reviewed.version -cne '0.16.1-beta.1' -or $reviewed.channel -cne 'Preview' -or $reviewed.packageId -cne 'VoiceBridge.Desktop.Preview' -or $reviewed.sourceCommit -cne $env:CANDIDATE_SHA -or $reviewed.payloadSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Unexpected approved build'}
+          "APPROVED_PAYLOAD=$($reviewed.payloadSha256)" >> $env:GITHUB_ENV
+      - name: Package the unchanged reviewed files for the stable channel
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          New-Item -ItemType Directory -Force artifacts/installer | Out-Null
+          $base='VoiceBridge.Desktop-0.16.0-win-x64-full.nupkg'
+          gh release download v0.16.0 --pattern $base --dir artifacts/installer --repo $env:GITHUB_REPOSITORY
+          if((Get-FileHash "artifacts/installer/$base" -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:OLD_FULL_SHA){throw 'Stable delta base differs'}
+          & scripts/Build-Installer.ps1 -Channel Stable -Version '0.16.1' -Notes docs/RELEASE-NOTES-0.16.1.md -PayloadDirectory artifacts/reviewed -ApprovedPayloadSha256 $env:APPROVED_PAYLOAD
+          & scripts/Package-Preview.ps1 -OutputDirectory artifacts/source
+          Move-Item -LiteralPath artifacts/source/VoiceBridge-v0.16.1-beta.1-source.zip -Destination artifacts/source/VoiceBridge-v0.16.1-source.zip
+      - name: Verify a fresh installation and all reviewed application files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $installer=Join-Path $PWD 'artifacts/installer/VoiceBridge.Desktop-win-x64-Setup.exe'
+          $appRoot=Join-Path $env:LOCALAPPDATA 'VoiceBridge.Desktop'
+          if(Test-Path -LiteralPath $appRoot){throw 'The clean installer test requires an empty application directory'}
+          $log=Join-Path $PWD 'artifacts/installer/install-smoke.log'
+          $install=Start-Process -FilePath $installer -ArgumentList @('--silent','--log',$log) -PassThru -WindowStyle Hidden
+          if(!$install.WaitForExit(120000) -or $install.ExitCode -ne 0){throw 'Fresh installation failed'}
+          $current=Join-Path $appRoot 'current'
+          if(Test-Path (Join-Path $current 'voicebridge-preview.channel')){throw 'A preview marker leaked into the stable installer'}
+          $reviewed=(Resolve-Path artifacts/reviewed).Path
+          $files=@(Get-ChildItem -LiteralPath $reviewed -File -Recurse)
+          $packagingOmissions=@('createdump.exe','VoiceBridge.Core.pdb','VoiceBridge.pdb')
+          $matched=0
+          foreach($file in $files){
+            $relative=[IO.Path]::GetRelativePath($reviewed,$file.FullName)
+            $installed=Join-Path $current $relative
+            if(!(Test-Path -LiteralPath $installed -PathType Leaf) -and $packagingOmissions -ccontains $relative){continue}
+            if(!(Test-Path -LiteralPath $installed -PathType Leaf) -or (Get-FileHash -LiteralPath $installed).Hash -cne (Get-FileHash -LiteralPath $file.FullName).Hash){throw "Installed file differs from approved artifact $relative"}
+            $matched++
+          }
+          $report=Join-Path $PWD 'artifacts/installer/installed-self-test.json'
+          $child=Start-Process -FilePath (Join-Path $current 'VoiceBridge.exe') -ArgumentList @('--self-test',$report) -PassThru -WindowStyle Hidden
+          if(!$child.WaitForExit(30000) -or $child.ExitCode -ne 0){throw 'The fresh installation failed the synthetic audio test'}
+          $result=Get-Content $report -Raw | ConvertFrom-Json
+          if(!$result.NoiseOutputFinite -or $result.MicrophoneOpened -or $result.ProcessCaptureOpened){throw 'Unexpected installed audio diagnostic'}
+          [ordered]@{passed=$true;version='0.16.1';approvedBeta='0.16.1-beta.1';candidateRun=$env:CANDIDATE_RUN;sourceCommit=$env:CANDIDATE_SHA;payloadSha256=$env:APPROVED_PAYLOAD;reviewedFilesMatched=$matched;runtime='10.0.14';syntheticOnly=$true} | ConvertTo-Json | Set-Content artifacts/installer/install-smoke.json
+      - name: Stage verified release files for the existing ECS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/Stage-Stable0161.py
+      - name: Wait for the exact signed HTTPS deployment and publish the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $out='artifacts/installer'
+          $feed=Join-Path $out 'releases.win-x64.json'
+          $signature=$feed+'.sig'
+          $expectedFeed=(Get-FileHash -LiteralPath $feed -Algorithm SHA256).Hash.ToLowerInvariant()
+          $site='https://voicebridge-room.cn'
+          $http=[Net.Http.HttpClient]::new()
+          $http.Timeout=[TimeSpan]::FromSeconds(8)
+          $key=[Security.Cryptography.ECDsa]::Create()
+          $key.ImportFromPem([IO.File]::ReadAllText((Resolve-Path src/VoiceBridge.App/Assets/update-public.pem).Path))
+          $ready=$false
+          try{
+            for($attempt=0;$attempt -lt 210;$attempt++){
+              try{
+                $health=Invoke-RestMethod ($site+'/health') -TimeoutSec 5
+                if($health.release -eq '0.16.1' -and $health.channel -eq 'stable' -and $health.ready -and $health.authRequired){
+                  $bytes=$http.GetByteArrayAsync($site+'/updates/releases.win-x64.json').GetAwaiter().GetResult()
+                  $sig=$http.GetStringAsync($site+'/updates/releases.win-x64.json.sig').GetAwaiter().GetResult().Trim()
+                  $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+                  $valid=$key.VerifyData($bytes,[Convert]::FromBase64String($sig),[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence)
+                  if($valid -and $hash -ceq $expectedFeed){[IO.File]::WriteAllText((Join-Path $PWD $signature),$sig,[Text.Encoding]::ASCII);$ready=$true;break}
+                }
+              }catch{}
+              Start-Sleep -Seconds 5
+            }
+          }finally{$key.Dispose();$http.Dispose()}
+          if(!$ready){throw 'Production did not report the exact signed build. GitHub release remains gated.'}
+          $setup=Join-Path $out 'VoiceBridgeSetup.exe'
+          Copy-Item -LiteralPath (Join-Path $out 'VoiceBridge.Desktop-win-x64-Setup.exe') -Destination $setup
+          $artifacts=@($setup,'artifacts/source/VoiceBridge-v0.16.1-source.zip',"$out/VoiceBridge.Desktop-0.16.1-win-x64-full.nupkg","$out/VoiceBridge.Desktop-0.16.1-win-x64-delta.nupkg",$feed,$signature,"$out/build-manifest.json","$out/install-smoke.json")
+          $checksums=foreach($file in $artifacts){(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+[IO.Path]::GetFileName($file)}
+          $shaFile=Join-Path $out 'SHA256SUMS.txt'
+          $checksums | Set-Content -LiteralPath $shaFile -Encoding ascii
+          $artifacts+= $shaFile
+          gh release create v0.16.1 @artifacts --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title 'VoiceBridge 0.16.1' --notes-file docs/RELEASE-NOTES-0.16.1.md --latest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: VoiceBridge-0.16.1-release-verification
+          retention-days: 10
+          path: |
+            artifacts/installer/install-smoke.json
+            artifacts/installer/installed-self-test.json
+            artifacts/installer/build-manifest.json

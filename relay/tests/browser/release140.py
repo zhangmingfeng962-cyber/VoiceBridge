@@ -1,5 +1,6 @@
 import json
 import os
+from secrets import token_hex
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
@@ -58,10 +59,17 @@ with sync_playwright() as playwright:
         assert landing.evaluate('document.documentElement.scrollWidth===innerWidth')
         if width!=390:
             expect(landing.locator('.techTextReady')).to_be_visible()
-        download=landing.locator('a.vb-download')
+        download=landing.get_by_role('link',name='下载 Windows 安装版')
         expect(download).to_have_attribute('href', 'https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/latest/download/VoiceBridgeSetup.exe')
         download.hover()
-        landing.wait_for_function("""() => document.querySelector('.vb-download-sweep').getBoundingClientRect().width>50""")
+        expect(download.locator('.vb-download-tip')).to_have_css('opacity','1')
+        expect(download.locator('.vb-download-arrow')).to_have_css('animation-name','none' if width==390 else 'vb-download-slide-in')
+        tip=download.locator('.vb-download-tip').bounding_box()
+        assert tip['x']>=0 and tip['x']+tip['width']<=width
+        expect(landing.locator('#accountLink.vb-login')).to_have_attribute('href','/login')
+        if width==390:
+            expect(download).to_have_css('transition-duration','0s')
+            expect(landing.locator('#accountLink.vb-login')).to_have_css('transition-duration','0s')
         landing.screenshot(path=str(root/f'home-{width}.png'),full_page=True)
         landing.get_by_role('link',name='房间大厅',exact=True).click()
         expect(landing.locator('#rooms')).to_be_visible()
@@ -69,13 +77,29 @@ with sync_playwright() as playwright:
         entry=landing.locator('#openRoom')
         entry.focus()
         expect(entry).to_be_focused()
-        expect(entry.locator('.vb-enter-clip')).to_have_css('border-top-color','rgb(39, 195, 159)')
+        expect(entry).to_have_text('进入房间')
+        expect(entry.locator('.vb-slide-track')).to_be_visible()
+        expect(landing.get_by_role('button',name='网页加入',exact=True)).to_be_enabled()
+        expect(landing.locator('#accountLink.vb-login')).to_have_attribute('href','/login')
+        if width==1440:
+            landing.get_by_role('link',name='登录 / 注册',exact=True).press('Enter')
+            expect(landing).to_have_url(origin+'/login')
         landing.context.close()
     report['homeWidths']=[390,768,1440]
+
+    touch=page(browser.new_context(viewport={'width':320,'height':740},is_mobile=True,has_touch=True,device_scale_factor=1))
+    touch.goto(origin)
+    assert touch.evaluate('matchMedia("(hover: none) and (pointer: coarse)").matches && document.documentElement.scrollWidth===innerWidth')
+    expect(touch.locator('.vb-download')).to_be_visible()
+    touch.locator('#accountLink').tap()
+    expect(touch).to_have_url(origin+'/login')
+    touch.context.close()
+    report['touchNavigationAt320']=True
 
     login = page(browser.new_context(viewport={'width':390,'height':850},reduced_motion='no-preference'))
     login.goto(origin+'/login')
     expect(login.get_by_role('heading',name='登录',exact=True)).to_be_visible()
+    expect(login.locator('.vb-login')).to_have_count(0)
     expect(login.get_by_role('textbox',name='邮箱')).to_be_visible()
     form = login.locator('.vbMooseForm')
     form.hover()
@@ -90,6 +114,93 @@ with sync_playwright() as playwright:
     expect(login.locator('#password')).to_be_visible()
     login.context.close()
     report['loginFormAndReducedMotion']=True
+
+    def sign_in(context,address):
+        p=page(context)
+        p.goto(origin+'/login')
+        p.locator('#email').fill(address)
+        p.locator('#password').fill(password)
+        p.locator('#submitAuth').click()
+        p.wait_for_url(origin+'/')
+        return p
+
+    ui=sign_in(browser.new_context(viewport={'width':1000,'height':820}),'capacity.6@example.com')
+    for route in ('/','/lobby'):
+        ui.goto(origin+route)
+        expect(ui.locator('#accountLink')).to_have_text('合成容量成员 6')
+        expect(ui.locator('#accountLink')).to_have_attribute('href','/account')
+        expect(ui.locator('#accountLink.vb-login')).to_have_count(0)
+    public_entry=ui.get_by_role('button',name='网页加入',exact=True)
+    stalled=[]
+    ui.route('**/api/me',lambda route: stalled.append(route))
+    with ui.expect_request('**/api/me'):
+        public_entry.press('Enter')
+    busy_entry=ui.get_by_role('button',name='正在加入…',exact=True)
+    expect(busy_entry).to_be_disabled()
+    expect(busy_entry).to_have_attribute('aria-busy','true')
+    ui.locator('#invitation').fill(room)
+    ui.locator('#invitation').press('Enter')
+    assert len(stalled)==1
+    stalled[0].fulfill(status=503,json={'error':'暂时无法加入，请重试'})
+    expect(ui.locator('#joinStatus')).to_have_text('暂时无法加入，请重试')
+    expect(public_entry).to_be_enabled()
+    expect(public_entry).not_to_have_attribute('aria-busy','true')
+    ui.unroute('**/api/me')
+    public_entry.click()
+    expect(ui).to_have_url(room)
+    expect(ui.locator('#join')).to_have_text('进入房间')
+    expect(ui.locator('#join.vb-enter')).to_be_enabled()
+    ui.locator('#join').press('Enter')
+    expect(ui.locator('#connectionBadge')).to_have_text('已连接')
+    ui.locator('#leave').click()
+    expect(ui.locator('#connectionBadge')).to_have_text('尚未连接')
+
+    made=ui.context.request.post(origin+'/api/rooms',data={'name':'合成邀请验证','public':False})
+    assert made.ok
+    invitation=made.json()
+    private_url=origin+'/room/'+invitation['id']+'#'+invitation['listenToken']+'.'+token_hex(32)
+    ui.goto(origin+'/lobby')
+    invite=ui.locator('#invitation')
+    invite.fill('无效邀请')
+    invite.press('Enter')
+    expect(ui.locator('#joinStatus')).to_have_text('请粘贴完整房间邀请')
+    expect(ui.locator('#openRoom')).to_be_enabled()
+    invite.fill(private_url)
+    ui.locator('#openRoom').press('Enter')
+    expect(ui).to_have_url(private_url)
+    ui.locator('#join').click()
+    expect(ui.locator('#connectionBadge')).to_have_text('已连接')
+    ui.locator('#leave').click()
+    expect(ui.locator('#connectionBadge')).to_have_text('尚未连接')
+    report['publicAndInvitationEntry']=True
+
+    ui.goto(origin+'/account')
+    expect(ui.locator('#profileNickname')).to_have_value('合成容量成员 6')
+    logout=ui.get_by_role('button',name='退出登录')
+    expect(logout).to_have_css('width','45px')
+    logout.focus()
+    expect(logout).to_be_focused()
+    expect(logout).to_have_css('width','125px')
+    expect(logout.locator('.vb-logout-label')).to_have_css('opacity','1')
+    ui.screenshot(path=str(root/'account-logout.png'))
+    pending_logout=[]
+    ui.route('**/api/auth/logout',lambda route: pending_logout.append(route))
+    with ui.expect_request('**/api/auth/logout'):
+        logout.press('Space')
+    expect(ui.locator('#logout')).to_be_disabled()
+    expect(ui.locator('#logout')).to_have_text('正在退出…')
+    ui.locator('#logout').evaluate('el=>el.click()')
+    assert len(pending_logout)==1
+    pending_logout[0].fulfill(status=503,json={'error':'暂时无法退出，请重试'})
+    expect(ui.locator('#profileStatus')).to_have_text('暂时无法退出，请重试')
+    expect(logout).to_be_enabled()
+    ui.unroute('**/api/auth/logout')
+    logout.click()
+    expect(ui).to_have_url(origin+'/login')
+    ui.goto(origin+'/account')
+    expect(ui).to_have_url(origin+'/login')
+    ui.context.close()
+    report['loginNavigationAndLogout']=True
 
     def fresh_member(index,deny=False):
         context=browser.new_context(viewport={'width':1440,'height':900})
@@ -131,12 +242,7 @@ with sync_playwright() as playwright:
     # Place an already registered user in the screen slot to fit the fixture's isolated mail quota.
     def viewer():
         context=browser.new_context(viewport={'width':1440,'height':900})
-        p=page(context)
-        p.goto(origin+'/login')
-        p.locator('#email').fill('player.one@example.com')
-        p.locator('#password').fill(password)
-        p.locator('#submitAuth').click()
-        p.wait_for_url(origin+'/')
+        p=sign_in(context,'player.one@example.com')
         p.goto(room)
         p.evaluate(fake_capture)
         p.locator('#join').click()
@@ -148,10 +254,12 @@ with sync_playwright() as playwright:
     expect(a.locator('#screenPanel')).to_be_hidden()
     expect(a.locator('#audioDock #cameraStart')).to_be_visible()
     expect(a.locator('#audioDock #screenStart')).to_be_visible()
-    assert a.evaluate("""() => {
-      const ids=[...document.querySelectorAll('.vb-goo-art filter')].map(node=>node.id);
-      return ids.length>4&&ids.length===new Set(ids).size;
-    }""")
+    expect(a.locator('#cameraStart')).to_have_css('background-color','rgba(0, 0, 0, 0)')
+    expect(a.locator('#microphone .vb-slide-indicator')).to_be_visible()
+    a.locator('#microphone').click()
+    expect(a.locator('#microphone')).to_have_attribute('aria-checked','false')
+    a.locator('#microphone').click()
+    expect(a.locator('#microphone')).to_have_attribute('aria-checked','true')
     a.locator('#audioSettings').click()
     mic_menu=a.get_by_role('combobox',name='真实麦克风',exact=True)
     mic_menu.press('ArrowDown')
@@ -166,6 +274,8 @@ with sync_playwright() as playwright:
     duplicate.goto(room)
     duplicate.locator('#join').click()
     expect(duplicate.locator('#status')).to_contain_text('此账号已在')
+    expect(duplicate.locator('#join')).to_have_text('进入房间')
+    expect(duplicate.locator('#join')).to_be_enabled()
     expect(a.locator('#connectionBadge')).to_have_text('已连接')
     duplicate.close()
     report['newRegistrationMicrophoneAndDuplicate']=True
@@ -200,6 +310,32 @@ with sync_playwright() as playwright:
     a.emulate_media(reduced_motion='no-preference')
     report['visibleVolumeWakeAndReducedMotion']=True
 
+    total=a.locator('#speakerToggle')
+    expect(total.locator('.vb-speaker-waves')).to_have_css('opacity','1')
+    total.press('Space')
+    expect(total).to_have_attribute('aria-checked','false')
+    expect(total.locator('.vb-speaker-muted')).to_have_css('opacity','1')
+    expect(a.locator('#speakerGainValue')).to_have_text('0%')
+    total.click()
+    expect(a.locator('#speakerGainValue')).to_have_text('100%')
+    member=a.locator('.member').filter(has=a.locator('.memberName',has_text='新成员2'))
+    individual=member.locator('.memberListen')
+    expect(individual).to_have_css('background-color','rgba(0, 0, 0, 0)')
+    expect(individual.locator('.vb-speaker-disc')).to_have_css('width','50px')
+    individual.click()
+    expect(individual.locator('.vb-speaker-muted')).to_have_css('opacity','1')
+    expect(member.locator('[data-value="0"]')).to_have_text('0%')
+    expect(total).to_have_attribute('aria-checked','true')
+    individual.click()
+    expect(individual.locator('.vb-speaker-waves')).to_have_css('opacity','1')
+    for control,switch in [(a.locator('#speakerGain'),total),(member.locator('input[data-kind="0"]'),individual)]:
+        control.evaluate("""el=>{el.value='0';el.dispatchEvent(new Event('input',{bubbles:true}));}""")
+        expect(switch).to_have_attribute('aria-checked','false')
+        expect(switch.locator('.vb-speaker-muted')).to_have_css('opacity','1')
+        switch.click()
+        expect(switch).to_have_attribute('aria-checked','true')
+    report['independentSpeakerIconsAndZeroVolume']=True
+
     screen.evaluate("""() => {
       const capture=navigator.mediaDevices.getDisplayMedia;
       navigator.mediaDevices.getDisplayMedia=async options=>{
@@ -216,12 +352,12 @@ with sync_playwright() as playwright:
     music=screen.locator('#share')
     music.click()
     expect(music).to_have_attribute('aria-checked','true')
-    expect(music.locator('.vb-goo-bg')).to_have_css('fill','rgb(24, 104, 227)')
+    screen.wait_for_function("""()=>new DOMMatrix(getComputedStyle(document.querySelector('#share .vb-slide-indicator')).transform).m41>0""")
     expect(a.locator('.memberStatus',has_text='正在共享 软件声音')).to_be_visible()
     assert screen.evaluate('window.fixtureSoundOptions.windowAudio==="window" && window.fixtureSoundOptions.systemAudio==="exclude"')
     music.click()
     expect(music).to_have_attribute('aria-checked','false')
-    expect(music.locator('.vb-goo-bg')).to_have_css('fill','rgb(211, 211, 214)')
+    screen.wait_for_function("""()=>new DOMMatrix(getComputedStyle(document.querySelector('#share .vb-slide-indicator')).transform).m41<0""")
     screen.evaluate('window.nextWindowAudio="System Audio"')
     music.click()
     expect(screen.locator('#sourceStatus')).to_contain_text('只有系统音频')
@@ -237,6 +373,8 @@ with sync_playwright() as playwright:
     b.locator('#cameraStart').click()
     screen.locator('#screenStart').click()
     expect(a.locator('#cameraPreview')).to_be_visible(timeout=9000)
+    expect(a.locator('#cameraStart')).to_have_attribute('aria-checked','true')
+    expect(screen.locator('#screenStart')).to_have_attribute('aria-checked','true')
     expect(b.locator('#cameraPreview')).to_be_visible(timeout=9000)
     expect(b.locator('#cameraDevice option[value=test-two]')).to_have_count(1)
     b.evaluate('window.previousCamera=document.querySelector("#cameraPreview").srcObject.getVideoTracks()[0]')
@@ -299,6 +437,13 @@ with sync_playwright() as playwright:
     report['atomicCameraSwitch']=True
     assert screen.context.request.post(origin+'/__fill').ok
     expect(screen.locator('#onlineCount')).to_have_text('8 / 8 人')
+    capacity=page(screen.context)
+    capacity.goto(origin+'/lobby')
+    full=capacity.get_by_role('button',name='已满',exact=True)
+    expect(full).to_be_disabled()
+    expect(full.locator('.vb-slide-track')).to_be_visible()
+    capacity.close()
+    report['fullRoomEntryDisabled']=True
     before=screen.context.request.get(origin+'/__stats').json()['testMembers'][0]['id']
     assert screen.context.request.post(origin+'/__drop').ok
     expect(screen.locator('#status')).to_contain_text('连接已恢复',timeout=15000)
@@ -347,6 +492,47 @@ with sync_playwright() as playwright:
     opened.locator('#screenStart').click()
     expect(a.locator('#screenPanel')).to_be_hidden()
     report['desktopOpenedBrowserAndNativeSources']=True
+
+    desktop_url=result.json()['url']
+    parsed=urlsplit(desktop_url)
+    member_id=parsed.fragment.split('.')[3]
+    attachment=screen.context.request.post(origin+'/api/auth/desktop-ticket',data={
+        'roomId':parsed.path.rsplit('/',1)[1],'memberId':member_id,
+    })
+    assert attachment.ok
+    embedded=page(browser.new_context(viewport={'width':480,'height':760},reduced_motion='reduce'))
+    embedded.add_init_script("""(() => {
+      const bridge=new EventTarget(),ticket="""+json.dumps(attachment.json()['ticket'])+""";
+      bridge.postMessage=message=>{
+        if(message.type==='refreshAttachment'){
+          queueMicrotask(()=>bridge.dispatchEvent(new MessageEvent('message',{data:{type:'attachment',ticket}})));
+        }
+        if(message.type==='memberGains')window.fixtureMemberGains=message.gains;
+      };
+      window.chrome ||= {};
+      window.chrome.webview=bridge;
+    })();""")
+    embedded.goto(desktop_url.removesuffix('.controls')+'.embedded.media')
+    embedded.evaluate(fake_capture)
+    expect(embedded.locator('#connectionBadge')).to_have_text('已连接')
+    embedded.wait_for_function("""()=>!document.getElementById('videoActivate').hidden||!document.getElementById('cameraStart').disabled""")
+    if embedded.locator('#videoActivate').is_visible():
+        embedded.locator('#videoActivate').click()
+    expect(embedded.locator('#cameraStart')).to_be_enabled()
+    expect(embedded.locator('#cameraStart .vb-slide-indicator')).to_have_css('transition-duration','0s')
+    embedded.locator('#cameraStart').click()
+    expect(embedded.locator('#cameraPreview')).to_be_visible()
+    speaker=embedded.locator('.memberListen:visible').first
+    speaker.click()
+    expect(speaker).to_have_attribute('aria-checked','false')
+    expect(speaker.locator('.vb-speaker-muted')).to_have_css('opacity','1')
+    embedded.wait_for_function("""()=>Object.values(window.fixtureMemberGains?.memberVoice||{}).includes(0)""")
+    embedded.set_viewport_size({'width':320,'height':700})
+    assert embedded.evaluate('document.documentElement.scrollWidth===innerWidth')
+    embedded.screenshot(path=str(root/'room-embedded-320.png'),full_page=True)
+    embedded.context.close()
+    report['embeddedCameraAndSpeakerControls']=True
+
     report['pageErrors']=errors
     assert not errors,errors
     browser.close()

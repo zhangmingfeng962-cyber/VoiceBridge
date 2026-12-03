@@ -1,6 +1,6 @@
-# VoiceBridge 0.16.0 · 游戏连麦与音乐房间
+# VoiceBridge 0.16.1 · 游戏连麦与音乐房间
 
-[官网](https://voicebridge-room.cn/) · [下载 Windows 安装版](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/download/v0.16.0/VoiceBridgeSetup.exe) · [GitHub Release](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/tag/v0.16.0)
+[官网](https://voicebridge-room.cn/) · [下载 Windows 安装版](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/download/v0.16.1/VoiceBridgeSetup.exe) · [GitHub Release](https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/tag/v0.16.1)
 
 [测试网站](https://preview.voicebridge-room.cn/) · [测试与发布顺序](docs/PREVIEW-0.15.0.md)
 
@@ -36,6 +36,6 @@
 
 更新验证公钥可随源码公开。签名私钥仅放在受限发布环境，绝不能上传 GitHub、放进客户端或服务公开目录。没有 Windows 商业代码签名证书，更新清单签名不等于 Windows Authenticode 签名。
 
-0.16.0 恢复了从 Windows 客户端打开的网页房间里的摄像头和屏幕共享，并更新音乐来源、画面卡片和按钮动效。正式安装包使用 0.16.0-beta.1 的已核对应用文件。[更新说明](docs/RELEASE-NOTES-0.16.0.md)
+0.16.1 更新了网页登录、退出登录、下载和入房样式。总收听和成员收听采用圆形扬声器开关，音量到零时同步显示静音。正式安装包使用 0.16.1-beta.1 的已核对应用文件。[更新说明](docs/RELEASE-NOTES-0.16.1.md)
 
 网页同一标签页在 90 秒内刷新时，会自动恢复身份、关麦和音量；明确退出后不会自动返回。浏览器限制自动播放时，点击“恢复浏览器声音”继续收听。按键说话不会恢复按住状态，音乐和屏幕来源需要重新选择。

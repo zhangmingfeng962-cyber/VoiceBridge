@@ -2,6 +2,7 @@ import {currentUser,requireLogin} from './auth-client.js';
 import {getRooms,renderRooms,publicLink} from './lobby.js';
 import {readPreferences,savePreferences,cleanNickname} from './preferences.js';
 import {openRoom} from './open-room.js';
+import {setRoomEntryBusy,showProfileLink} from './uiverse-controls.js';
 export function invitationTarget(value,origin){
   const input=String(value).trim();let url;try{url=new URL(input);}catch{throw Error('请粘贴完整房间邀请');}
   if(url.origin!==origin||url.username||url.password||url.search)throw Error('请使用本网站的完整房间邀请');
@@ -10,14 +11,24 @@ export function invitationTarget(value,origin){
   return url.pathname+url.hash;
 }
 if(typeof document!=='undefined'){
- const el=id=>document.getElementById(id);let rooms=[],leaving=false;
+ const el=id=>document.getElementById(id);let rooms=[],leaving=false,pendingEntry=null;
  function filter(){if(leaving)return;const query=el('search').value.trim().toLocaleLowerCase();renderRooms(el('rooms'),rooms.filter(r=>(r.name+' '+r.ownerName).toLocaleLowerCase().includes(query)),joinPublic);}
  async function refresh(){if(leaving)return;try{rooms=await getRooms();filter();el('lobbyStatus').textContent=rooms.length+' 个公开房间';}catch(error){if(!leaving)el('lobbyStatus').textContent=error.message+'，可以使用邀请加入。';}}
- async function enter(target){try{leaving=true;await openRoom(target);}catch(error){leaving=false;el('joinStatus').textContent=error.message;}}
- function joinPublic(id){void enter(publicLink(id));}
+ function releaseEntry(){
+  leaving=false;
+  if(pendingEntry){pendingEntry.disabled=false;setRoomEntryBusy(pendingEntry,false);pendingEntry=null;}
+ }
+ async function enter(target,button=null){
+  if(leaving)return;
+  leaving=true;pendingEntry=button;el('joinStatus').textContent='';
+  if(button){button.disabled=true;setRoomEntryBusy(button,true);}
+  try{await openRoom(target);}
+  catch(error){releaseEntry();el('joinStatus').textContent=error.message;}
+ }
+ function joinPublic(id,button){void enter(publicLink(id),button);}
  el('search').addEventListener('input',filter);el('refresh').onclick=()=>void refresh();
- async function open(){try{void enter(invitationTarget(el('invitation').value,location.origin));}catch(error){el('joinStatus').textContent=error.message;}}
- el('openRoom').onclick=open;el('invitation').onkeydown=event=>{if(event.key==='Enter')open();};
+ function open(){if(leaving)return;try{void enter(invitationTarget(el('invitation').value,location.origin),el('openRoom'));}catch(error){el('joinStatus').textContent=error.message;}}
+ el('openRoom').onclick=open;el('invitation').onkeydown=event=>{if(event.key==='Enter')open();};el('openRoom').disabled=false;
  el('create').onclick=async()=>{if(!await requireLogin())return;el('createNickname').value=readPreferences().nickname;el('createName').value=readPreferences().nickname+'的房间';el('createPublic').checked=false;el('createError').textContent='';el('createDialog').showModal();};
  el('cancelCreate').onclick=()=>el('createDialog').close();
  el('createForm').onsubmit=async event=>{
@@ -27,6 +38,7 @@ if(typeof document!=='undefined'){
    if(!response.ok)throw Error(response.status===429?'当前房间已满或创建较频繁，请稍后重试':'房间暂时无法创建');const room=await response.json();savePreferences({nickname});sessionStorage.setItem('voicebridge-owner:'+room.id,room.writeToken);el('createDialog').close();await enter('/room/'+room.id+'#'+room.listenToken+'.'+key);
   }catch(error){el('createError').textContent=error.message;}finally{submit.disabled=false;}
  };
- void currentUser().then(user=>{savePreferences({nickname:user.nickname});el('accountLink').textContent=user.nickname;el('accountLink').href='/account';}).catch(()=>{});
+ void currentUser().then(user=>{savePreferences({nickname:user.nickname});showProfileLink(el('accountLink'),user.nickname);}).catch(()=>{});
+ window.addEventListener('pageshow',event=>{if(event.persisted&&leaving){releaseEntry();void refresh();}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh();});void refresh();setInterval(()=>{if(!document.hidden)void refresh();},10000);
 }

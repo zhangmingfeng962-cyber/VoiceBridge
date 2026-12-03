@@ -12,4 +12,4 @@
 - Velopack 1.2.161：MIT，来源固定提交 92d6a1c91716729d449034df5c50307dcce39493。
 - pngjs 7.0.0：MIT，仅用于服务端头像规范化。
 - RNNoise 0.2：BSD 类许可，附带 COPYING 与模型校验说明。
-- 网页下载、入房和开关组件取自 Uiverse.io，许可及出处见 Uiverse-RoomControls.txt。
+- 网页登录、退出登录、下载、入房和开关组件取自 Uiverse.io，许可及出处见 Uiverse-RoomControls.txt。

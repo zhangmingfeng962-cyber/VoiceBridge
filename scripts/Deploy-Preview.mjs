@@ -10,7 +10,7 @@ const hex=(value,n)=>typeof value==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').te
 if(process.platform!=='linux'||process.getuid?.()!==0||!hex(commit,40)||!hex(manifestHash,64)||
    !hex(inviteHash,64)||typeof feedSignature!=='string'||!/^[A-Za-z0-9+/=]{80,180}$/.test(feedSignature))
   throw Error('Use the verified preview deployment parameters on the existing ECS');
-const host='preview.voicebridge-room.cn',origin='https://'+host,publicIp='121.196.145.43',version='0.16.0-beta.1';
+const host='preview.voicebridge-room.cn',origin='https://'+host,publicIp='121.196.145.43',version='0.16.1-beta.1';
 const api='https://api.github.com/repos/zhangmingfeng962-cyber/VoiceBridge/';
 const node='/opt/voicebridge/runtime/node-v22.23.3-linux-x64/bin/node';
 const cache='/var/lib/voicebridge-preview-transfer',base='/opt/voicebridge-preview',accounts='/var/lib/voicebridge-preview/accounts';
