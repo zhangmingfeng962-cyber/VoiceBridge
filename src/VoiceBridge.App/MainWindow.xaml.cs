@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     private bool compactRail, lobbyNotice;
     private string createDiagnostic="尚未测试", entryDiagnostic="尚未测试";
     private long chatFirst, chatLast;
+    private int chatCount;
     private string? displayedChatFailure;
     public MainWindow(ProfileStore? settings = null,AccountClient? accountClient=null)
     {
@@ -173,16 +174,16 @@ public partial class MainWindow : Window
     {
         if(!SendChatButton.IsEnabled||room is null||string.IsNullOrWhiteSpace(ChatInput.Text))return;
         if(ChatInput.Text.Trim().EnumerateRunes().Count()>500){ChatNotice.Text="消息最多 500 字";return;}
-        if(room.SendChat(ChatInput.Text)){ChatInput.Clear();displayedChatFailure=null;RefreshChat(room);}
+        if(room.SendChat(ChatInput.Text)){ChatInput.Clear();ChatNotice.Text="";displayedChatFailure=null;RefreshChat(room);}
     }
     private void RefreshChat(RoomClient client)
     {
         var state=client.GetChat();
         long first=state.Lines.Length>0?state.Lines[0].Sequence:0,last=state.Lines.Length>0?state.Lines[^1].Sequence:0;
-        if(chatFirst!=first||chatLast!=last)
+        if(chatFirst!=first||chatLast!=last||chatCount!=state.Lines.Length)
         {
             bool bottom=ChatScroll.ScrollableHeight-ChatScroll.VerticalOffset<36;
-            chatFirst=first;chatLast=last;ChatLog.ItemsSource=state.Lines;
+            chatFirst=first;chatLast=last;chatCount=state.Lines.Length;ChatLog.ItemsSource=state.Lines;
             if(bottom)Dispatcher.BeginInvoke(ChatScroll.ScrollToEnd,DispatcherPriority.Loaded);
         }
         if(state.FailedText is {} failed&&displayedChatFailure!=failed&&ChatInput.Text.Length==0){ChatInput.Text=failed;displayedChatFailure=failed;}
@@ -235,7 +236,7 @@ public partial class MainWindow : Window
         catch(Exception ex){lobbyNotice=true;entryDiagnostic="尚未进入房间";StatusText.Text=ConnectionRoute.Describe(ex,RoomService.DefaultOrigin,ConnectionRoute.Direct);}
     }
     private async Task LeaveAsync(bool applyUpdate=true)
-    {if(room is not {} current)return;room=null;gainTimer.Stop();pendingGains.Clear();if(mediaPane is {} pane){mediaPane=null;MemberViewport.Children.Remove(pane);pane.Dispose();}NativeMembers.Visibility=Visibility.Visible;screenWindow?.Close();screenWindow=null;await current.DisposeAsync();memberRows.Clear();rosterSignature="";chatFirst=chatLast=0;displayedChatFailure=null;ChatLog.ItemsSource=null;ChatInput.Clear();RefreshRoom();Lobby_Click(this,new());if(applyUpdate)await updates.AfterLeavingAsync();}
+    {if(room is not {} current)return;room=null;gainTimer.Stop();pendingGains.Clear();if(mediaPane is {} pane){mediaPane=null;MemberViewport.Children.Remove(pane);pane.Dispose();}NativeMembers.Visibility=Visibility.Visible;screenWindow?.Close();screenWindow=null;await current.DisposeAsync();memberRows.Clear();rosterSignature="";chatFirst=chatLast=0;chatCount=0;displayedChatFailure=null;ChatLog.ItemsSource=null;ChatInput.Clear();RefreshRoom();Lobby_Click(this,new());if(applyUpdate)await updates.AfterLeavingAsync();}
     private async void Leave_Click(object sender,RoutedEventArgs e)=>await LeaveAsync();
     private async Task ApplyAsync(Func<AudioOptions,AudioOptions> change,bool priorityMute=false)
     {if(syncing||room is null)return;try{await room.UpdateOptionsAsync(change,priorityMute);RefreshRoom();}catch(OperationCanceledException){}catch(Exception ex){StatusText.Text=ex.GetBaseException().Message;}}
