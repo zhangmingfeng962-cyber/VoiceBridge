@@ -1,8 +1,16 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VoiceBridge · 音乐房间</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="alternate icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><meta name="theme-color" content="#000000"><link rel="stylesheet" href="/room.css"><script type="module" src="/room.js"></script></head><body><main>
-<header class="top"><a class="brand" href="#" id="showLobby"><img src="/brand.svg" alt="">VoiceBridge</a><div class="roomIdentity"><h1 id="roomName">音乐房间</h1><p class="small" id="roomHint">和朋友连麦，一起听音乐。</p></div><a class="accountLink" href="/account" target="_blank" rel="noopener">个人资料</a><div class="connectionBadges"><span class="badge neutral" id="connectionBadge">尚未连接</span><span class="badge" id="onlineCount">0 / 8 人</span></div></header>
-<section class="connect"><div class="nickname"><label for="nickname">你的昵称</label><input id="nickname" type="text" maxlength="20"><button id="saveNickname" class="secondary">保存</button></div><div class="buttons"><button id="join" type="button" data-room-entry disabled>进入房间</button><a id="desktopJoin" class="textAction">在 Windows 软件中打开</a><button id="invite" class="secondary">邀请朋友</button><button id="manageRoom" class="secondary" hidden>管理房间</button><button id="audioSettings" class="secondary">音频设置</button><button id="leave" class="danger" disabled>退出房间</button></div></section><p class="state" id="status" role="status">入房自动开启麦克风。游戏连麦建议使用安装版。</p>
+<header class="top"><a class="brand" href="/lobby" id="showLobby"><img src="/brand.svg" alt="">VoiceBridge</a><div class="roomIdentity"><h1 id="roomName">音乐房间</h1><p class="small" id="roomHint">和朋友连麦，一起听音乐。</p></div><a class="accountLink" href="/account" target="_blank" rel="noopener">个人资料</a><div class="connectionBadges"><span class="badge" id="onlineCount">0 / 8 人</span></div></header>
+<section class="connect"><div class="nickname"><label for="nickname">你的昵称</label><input id="nickname" type="text" maxlength="20"><button id="saveNickname" class="secondary">保存</button></div><div class="buttons"><button id="join" type="button" data-room-entry disabled>进入房间</button><a id="desktopJoin" class="textAction">在 Windows 软件中打开</a><button id="audioSettings" class="secondary">音频设置</button><button id="leave" class="danger" disabled>退出房间</button></div></section><p class="state" id="status" role="status">入房自动开启麦克风。</p>
 <section id="roomLobby" hidden><div class="lobbyHeading"><h2>房间大厅</h2><button id="hideLobby" class="secondary">返回当前房间</button></div><label for="roomSearch">查找房间</label><input id="roomSearch" type="text" maxlength="64" placeholder="房间名或房主"><div id="lobbyRooms"></div><p id="roomLobbyStatus" class="small" role="status"></p></section>
-<div id="roomWorkspace" class="layout"><section class="people"><div class="peopleHead"><h2>房间成员</h2><span class="small" id="memberCaption">每个人的音量只对你生效</span></div><p class="small" id="memberEmpty">进入房间后，成员会显示在这里。</p><div id="members"></div>
+<div id="roomWorkspace" class="layout" data-narrow-panel="members">
+<nav class="mobileRoomNav" aria-label="房间面板"><button type="button" data-mobile-room="members" aria-pressed="true">成员</button><button type="button" data-mobile-room="chat" aria-pressed="false">消息</button><button type="button" data-mobile-room="tools" aria-pressed="false">房间</button></nav>
+<nav class="roomNav" aria-label="房间导航">
+  <button id="navLobby" type="button" class="secondary">房间大厅</button>
+  <button id="navCurrent" type="button" aria-current="page">当前房间</button>
+  <h2>成员</h2>
+  <ul id="navMembers"></ul>
+</nav>
+<section class="people"><div class="peopleHead"><h2>房间成员</h2><span class="small" id="memberCaption">每个人的音量只对你生效</span></div><p class="small" id="memberEmpty">进入房间后，成员会显示在这里。</p><div id="members"></div>
 <div id="cameraGallery" class="cameraGallery" aria-label="成员摄像头"></div>
 <section class="screenPanel" id="screenPanel" aria-label="屏幕共享" hidden>
 <div class="screenHead"><div><h2>屏幕共享</h2><div class="small" id="screenOwner"></div></div><div><span class="screenLive" id="screenLive">未共享</span> <span class="small" id="screenViewers"></span></div></div>
@@ -20,8 +28,17 @@
     </div>
   </div>
 </section></section>
-<aside class="sideStack">
-  <section class="card">
+<aside class="sideStack roomSide" aria-label="房间消息与管理">
+  <div class="railTop"><span class="badge neutral" id="connectionBadge" data-phase="idle">尚未连接</span><div class="roomTabs" role="group" aria-label="右侧面板"><button type="button" data-room-panel="chat" aria-pressed="true" aria-controls="chatPanel">消息</button><button type="button" data-room-panel="tools" aria-pressed="false" aria-controls="roomTools">房间</button></div></div>
+  <section class="chatPanel" id="chatPanel" aria-label="房间消息">
+    <ol id="chatMessages" class="chatMessages" role="log" aria-label="房间消息记录" tabindex="0"></ol>
+    <p id="chatStatus" class="small chatStatus" role="status">进入房间后可以发消息</p>
+    <form id="chatForm" class="chatForm">
+      <textarea aria-label="房间消息" placeholder="发消息给房间成员" rows="2" maxlength="1000" disabled></textarea>
+      <button type="submit" disabled>发送</button>
+    </form>
+  </section>
+  <section class="card roomTools" id="roomTools" hidden>
     <h2>我的音乐</h2>
     <label for="sourceSelect">音乐来源</label>
     <select id="sourceSelect" aria-describedby="sourceHint" disabled><option value="">进入房间后选择音源</option></select>
@@ -36,6 +53,7 @@
     <div id="clientHelp" class="musicClientHelp" hidden>
       <a id="download" href="/downloads/VoiceBridgeSetup.exe" data-installer>下载 Windows 版</a>
     </div>
+    <div class="roomActions"><button id="invite" type="button" class="secondary">邀请朋友</button><button id="manageRoom" type="button" class="secondary" hidden>管理房间</button></div>
   </section>
 </aside>
 </div>

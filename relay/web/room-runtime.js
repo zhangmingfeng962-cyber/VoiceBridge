@@ -2,10 +2,11 @@ export class RoomRuntime{
  constructor(){this.worker=new Worker('/room-runtime.worker.js',{type:'module',name:'VoiceBridge audio'});this.socket=null;this.worker.onmessage=({data})=>{const socket=this.socket;if(!socket)return;
   if(data.type==='needAttachment')window.chrome?.webview?.postMessage({type:'refreshAttachment'});
   if(data.type==='open'){socket.readyState=1;socket.onopen?.();}
+  if(data.type==='ready')socket.readyState=1;
   if(data.type==='message')socket.onmessage?.({data:data.data});
   if(data.type==='close'){socket.readyState=3;socket.onclose?.({code:data.code});}
   if(data.type==='error')socket.onerror?.();
-  if(data.type==='reconnecting'){socket.onreconnecting?.(data);}
+  if(data.type==='reconnecting'){socket.readyState=0;socket.onreconnecting?.(data);}
   if(data.type==='resume')socket.onresume?.(data.value);
   if(data.type==='notice')this.onnotice?.(data.message);if(data.type==='codecError')this.oncodecerror?.(data.kind,data.message);
  };if(window.chrome?.webview)window.chrome.webview.addEventListener('message',event=>{if(event.data?.type==='attachment'&&/^[a-f0-9]{64}$/.test(event.data.ticket))this.post({type:'attachment',ticket:event.data.ticket});});}

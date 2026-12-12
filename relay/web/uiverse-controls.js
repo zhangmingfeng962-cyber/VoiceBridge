@@ -46,13 +46,17 @@ function slideTrack(){
 }
 
 const entryViews=new WeakMap();
+// From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/soft-octopus-29
+// MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
 export function decorateRoomEntry(button,text){
   let view=entryViews.get(button);
   if(!view){
     view={caption:span('vb-slide-label'),title:button.textContent.trim()};
     entryViews.set(button,view);
     button.classList.add('vb-enter');
-    button.replaceChildren(slideTrack(),view.caption);
+    const glyph=decorative(span('vb-entry-glyph'));
+    glyph.append(span('vb-entry-bar'),span('vb-entry-bar'),span('vb-entry-bar'));
+    button.replaceChildren(glyph,view.caption);
   }
   if(text!==undefined)view.title=text;
   view.caption.textContent=button.getAttribute('aria-busy')==='true'?'正在加入…':view.title;

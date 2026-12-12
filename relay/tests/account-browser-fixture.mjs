@@ -2,7 +2,7 @@
 import fs from 'node:fs/promises';import path from 'node:path';import {fileURLToPath,pathToFileURL} from 'node:url';import {createHash,randomBytes} from 'node:crypto';import {once} from 'node:events';import WebSocket from 'ws';
 import {RoomCrypto} from '../web/crypto.js';
 const source=fileURLToPath(new URL('../',import.meta.url)),root=path.resolve('artifacts/account-browser'),runtime=path.join(root,'runtime');await fs.mkdir(runtime,{recursive:true});
-for(const file of ['server.mjs','auth.mjs','auth-store.worker.mjs','mail.mjs','screen-room.mjs','outbound.mjs'])await fs.copyFile(path.join(source,file),path.join(runtime,file));
+for(const file of ['server.mjs','auth.mjs','auth-store.worker.mjs','mail.mjs','screen-room.mjs','outbound.mjs','room-chat.mjs'])await fs.copyFile(path.join(source,file),path.join(runtime,file));
 await fs.writeFile(path.join(runtime,'package.json'),'{"type":"module"}');await fs.cp(path.join(source,'web'),path.join(runtime,'web'),{recursive:true});for(const dependency of ['ws','pngjs'])await fs.cp(path.join(source,'node_modules',dependency),path.join(runtime,'node_modules',dependency),{recursive:true});
 await fs.copyFile(new URL('./browser/synthetic-capture.js',import.meta.url),path.join(runtime,'web/synthetic-capture.js'));
 const roomHtml=path.join(runtime,'web/room.html');await fs.writeFile(roomHtml,(await fs.readFile(roomHtml,'utf8')).replace('<script type="module"','<script src="/synthetic-capture.js"></script><script type="module"'));
@@ -56,6 +56,12 @@ async function syntheticDesktop(transfer){
   send({type:'flags',microphone:options.microphone,music:false});
   return origin+'/room/'+room.id+'#'+[room.listenToken,roomKey,'desktop',id,welcome.controlToken,'controls'].join('.');
 }
+let blockUpgradeUntil=0;
+const upgrade=service.server.listeners('upgrade')[0];service.server.removeListener('upgrade',upgrade);
+service.server.on('upgrade',(req,socket,head)=>{
+ if(Date.now()<blockUpgradeUntil){socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');return;}
+ void upgrade(req,socket,head);
+});
 const handler=service.server.listeners('request')[0];service.server.removeAllListeners('request');service.server.on('request',async(req,res)=>{
  if(req.url==='/__fixture-mail'){
   const address=req.headers['x-test-address'];
@@ -74,7 +80,8 @@ const handler=service.server.listeners('request')[0];service.server.removeAllLis
   return;
  }
  if(req.method==='POST'&&req.url==='/__fill'){const seats=Math.min(6,8-service.peers.size);for(let i=0;i<seats;i++){const bot=new WebSocket(origin.replace('http:','ws:')+'/api/rooms/'+room.id+'/voice',{origin,headers:{Authorization:'Bearer '+accounts[i+2].token}});bots.push(bot);const welcome=once(bot,'message');await once(bot,'open');bot.send(JSON.stringify({type:'join',version:4,role:'browser',token:room.listenToken,name:'synthetic capacity member'}));await welcome;}res.writeHead(200);res.end('{}');return;}
- if(req.method==='POST'&&req.url==='/__drop'){for(const peer of service.peers.values())if(peer.userId===accounts[0].user.id)peer.socket.terminate();res.writeHead(200);res.end('{}');return;}
+ if(req.method==='POST'&&req.url==='/__drop'){if(req.headers['x-hold-reconnect']==='1')blockUpgradeUntil=Date.now()+25000;for(const peer of service.peers.values())if(peer.userId===accounts[0].user.id)peer.socket.terminate();res.writeHead(200);res.end('{}');return;}
+ if(req.method==='POST'&&req.url==='/__restore'){blockUpgradeUntil=0;res.writeHead(200);res.end('{}');return;}
  await handler(req,res);
 });
 await fs.writeFile(path.join(root,'fixture-info.json'),JSON.stringify({url:origin+'/__fixture',room:origin+'/rooms/'+room.id,syntheticOnly:true}));console.log('ACCOUNT_BROWSER_FIXTURE_READY '+origin+'/__fixture');
