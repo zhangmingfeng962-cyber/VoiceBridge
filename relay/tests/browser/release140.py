@@ -61,11 +61,11 @@ with sync_playwright() as playwright:
             expect(landing.locator('.techTextReady')).to_be_visible()
         download=landing.get_by_role('link',name='下载 Windows 安装版')
         expect(download).to_have_attribute('href', 'https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/latest/download/VoiceBridgeSetup.exe')
+        expect(download.locator('.vb-download-label')).to_be_visible()
         download.hover()
-        expect(download.locator('.vb-download-tip')).to_have_css('opacity','1')
         expect(download.locator('.vb-download-arrow')).to_have_css('animation-name','none' if width==390 else 'vb-download-slide-in')
-        tip=download.locator('.vb-download-tip').bounding_box()
-        assert tip['x']>=0 and tip['x']+tip['width']<=width
+        download_bounds=download.bounding_box()
+        assert download_bounds['x']>=0 and download_bounds['x']+download_bounds['width']<=width
         expect(landing.locator('#accountLink.vb-login')).to_have_attribute('href','/login')
         if width==390:
             expect(download).to_have_css('transition-duration','0s')

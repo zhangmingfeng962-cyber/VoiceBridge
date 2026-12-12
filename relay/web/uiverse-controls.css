@@ -16,45 +16,32 @@ MIT License, Copyright (c) reglobby (murphyy)
 */
 
 a.vb-download {
-  position:relative; display:inline-flex; flex-direction:column; flex:0 0 50px;
-  align-items:center; justify-content:center;
-  inline-size:50px; block-size:50px; border-radius:50%; background:#1b1b1b;
-  color:#d6b2ff; text-decoration:none; box-shadow:2px 2px 10px #0002;
-  transition:background-color .3s,color .3s;
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; flex:none;
+  min-block-size:44px; padding-inline:12px; border:1px solid #426873; border-radius:10px;
+  background:#1b2a33; color:#d9edf0; text-decoration:none;
+  font-size:13px; font-weight:600; line-height:1.2; white-space:nowrap;
+  transition:background-color .16s ease,border-color .16s ease;
 }
-.vb-download-arrow { fill:currentColor; }
+.vb-download-icon {
+  display:grid; justify-items:center; gap:2px; flex:none;
+  inline-size:16px; color:var(--accent,#80c9d5);
+}
+.vb-download-arrow { display:block; inline-size:12px; block-size:12px; fill:currentColor; }
 .vb-download-tray {
-  inline-size:18px; block-size:5px; border:2px solid #b68fff; border-block-start:0;
-  transition:border-color .3s;
+  inline-size:14px; block-size:4px; border:1.5px solid currentColor;
+  border-block-start:0; border-radius:0 0 2px 2px;
 }
-.vb-download-tip {
-  position:absolute; z-index:1; inset-inline-start:calc(100% + 9px); inset-block-start:50%;
-  transform:translateY(-50%); opacity:0; pointer-events:none; white-space:nowrap;
-  padding:5px 10px; border-radius:5px; background:#0c0c0c; color:#fff;
-  font-size:13px; letter-spacing:.5px; transition:opacity .2s;
+a.vb-download:focus-visible { background:#243d48; border-color:var(--accent,#80c9d5); }
+@media (max-width:560px){
+  header a.vb-download { padding-inline:8px; }
+  header .vb-download-platform { display:none; }
 }
-.vb-download-tip::before {
-  content:""; position:absolute; inset-inline-start:-5px; inset-block-start:calc(50% - 5px);
-  inline-size:10px; block-size:10px; background:#0c0c0c; transform:rotate(45deg);
-}
-header nav a.vb-download .vb-download-tip {
-  inset-inline-start:auto; inset-inline-end:0; inset-block-start:calc(100% + 9px);
-  transform:none;
-}
-header nav a.vb-download .vb-download-tip::before {
-  inset-inline-start:auto; inset-inline-end:20px; inset-block-start:-5px;
-}
-a.vb-download:focus-visible { background:#965eff; color:#fff; }
-.vb-download:focus-visible .vb-download-tray { border-color:#ebebeb; }
-.vb-download:focus-visible .vb-download-tip { opacity:1; }
 @media (hover:hover) and (pointer:fine){
-  a.vb-download:hover { background:#965eff; color:#fff; }
-  .vb-download:hover .vb-download-tray { border-color:#ebebeb; }
-  .vb-download:hover .vb-download-tip { opacity:1; }
-  .vb-download:hover .vb-download-arrow { animation:vb-download-slide-in .6s cubic-bezier(.25,.46,.45,.94) both; }
+  a.vb-download:hover { background:#243d48; border-color:var(--accent,#80c9d5); }
+  .vb-download:hover .vb-download-arrow { animation:vb-download-slide-in .24s ease-out; }
 }
 @keyframes vb-download-slide-in {
-  from { transform:translateY(-10px); opacity:0; }
+  from { transform:translateY(-4px); opacity:.5; }
   to { transform:translateY(0); opacity:1; }
 }
 

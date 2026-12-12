@@ -69,10 +69,13 @@ export function setRoomEntryBusy(button,busy){
 }
 
 function decorateDownload(link){
-  const tooltip=decorative(span('vb-download-tip','下载 Windows 版'));
+  const glyph=decorative(span('vb-download-icon'));
+  glyph.append(icon('download','vb-download-arrow'),span('vb-download-tray'));
+  const label=span('vb-download-label','下载');
+  label.append(span('vb-download-platform',' Windows 安装版'));
   link.classList.add('vb-download');
   link.setAttribute('aria-label','下载 Windows 安装版');
-  link.replaceChildren(icon('download','vb-download-arrow'),decorative(span('vb-download-tray')),tooltip);
+  link.replaceChildren(glyph,label);
 }
 
 function decorateLogin(link){

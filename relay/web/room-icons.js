@@ -3,7 +3,7 @@ const strokes = {
   lobby:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   room:'<path d="M3 21h18M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17M14 12h.01"/>',
   plus:'<path d="M5 12h14M12 5v14"/>',
-  invite:'<path d="M9 19H7a5 5 0 0 1 0-10h2m6 0h2a5 5 0 1 1 0 10h-2M8 14h8"/>',
+  invite:'<path d="M9 17H7a5 5 0 0 1 0-10h2m6 0h2a5 5 0 1 1 0 10h-2M8 12h8"/>',
   person:'<circle cx="12" cy="7" r="4"/><path d="M5 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/>',
   settings:'<path d="M4 7h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="var(--surface,#181c24)"/><circle cx="16" cy="17" r="2" fill="var(--surface,#181c24)"/>',
   dots:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
