@@ -1,14 +1,33 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VoiceBridge · 音乐房间</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="alternate icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><meta name="theme-color" content="#000000"><link rel="stylesheet" href="/room.css"><script type="module" src="/room.js"></script></head><body><main>
-<header class="top"><a class="brand" href="/lobby" id="showLobby"><img src="/brand.svg" alt="">VoiceBridge</a><div class="roomIdentity"><h1 id="roomName">音乐房间</h1><p class="small" id="roomHint">和朋友连麦，一起听音乐。</p></div><a class="accountLink" href="/account" target="_blank" rel="noopener">个人资料</a><div class="connectionBadges"><span class="badge" id="onlineCount">0 / 8 人</span></div></header>
-<section class="connect"><div class="nickname"><label for="nickname">你的昵称</label><input id="nickname" type="text" maxlength="20"><button id="saveNickname" class="secondary">保存</button></div><div class="buttons"><button id="join" type="button" data-room-entry disabled>进入房间</button><a id="desktopJoin" class="textAction">在 Windows 软件中打开</a><button id="audioSettings" class="secondary">音频设置</button><button id="leave" class="danger" disabled>退出房间</button></div></section><p class="state" id="status" role="status">入房自动开启麦克风。</p>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VoiceBridge · 音乐房间</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="alternate icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><meta name="theme-color" content="#000000"><link rel="stylesheet" href="/room.css"><link rel="stylesheet" href="/room-chrome.css"><script type="module" src="/room.js"></script></head><body><main>
+<header class="top roomTop">
+  <a class="brand" href="/lobby" id="showLobby"><img src="/brand.svg" alt="">VoiceBridge</a>
+  <div class="toolbarGroup localToolbar" aria-label="我的声音">
+    <button id="openMic" class="iconControl" type="button" aria-label="麦克风" title="麦克风" data-open-panel="micControl" data-state-source="microphone" aria-haspopup="dialog" aria-controls="micControl"><span data-icon="mic"></span></button>
+    <button id="openPhones" class="iconControl" type="button" aria-label="耳机与扬声器" title="耳机与扬声器" data-open-panel="speakerControl" data-state-source="speakerToggle" aria-haspopup="dialog" aria-controls="speakerControl"><span data-icon="headset"></span></button>
+    <button id="resumeAudio" type="button" class="mini" hidden>恢复浏览器声音</button>
+  </div>
+  <div class="roomIdentity"><div class="titleLine"><h1 id="roomName">音乐房间</h1><span class="badge" id="onlineCount">0 / 8 人</span></div><p class="small" id="roomHint">和朋友连麦，一起听音乐。</p></div>
+  <div class="toolbarGroup shareToolbar" aria-label="音乐与画面">
+    <button id="openScreen" class="iconControl" type="button" aria-label="屏幕共享" title="屏幕共享" data-open-panel="screenControl" data-state-source="screenStart" aria-haspopup="dialog" aria-controls="screenControl"><span data-icon="screen"></span></button>
+    <button id="openMusic" class="iconControl" type="button" aria-label="音乐共享" title="音乐共享" data-open-panel="musicControl" data-state-source="share" aria-haspopup="dialog" aria-controls="musicControl"><span data-icon="music"></span></button>
+    <button id="openCamera" class="iconControl" type="button" aria-label="摄像头" title="摄像头" data-open-panel="cameraControl" data-state-source="cameraStart" aria-haspopup="dialog" aria-controls="cameraControl"><span data-icon="camera"></span></button>
+    <button id="videoActivate" type="button" class="mini" hidden>在此页使用画面</button>
+  </div>
+</header>
+<section class="connect"><div class="nickname"><label for="nickname">你的昵称</label><input id="nickname" type="text" maxlength="20"><button id="saveNickname" class="secondary">保存</button></div><div class="buttons"><button id="join" type="button" data-room-entry disabled>进入房间</button><a id="desktopJoin" class="textAction">在 Windows 软件中打开</a></div></section><p class="state" id="status" role="status">入房自动开启麦克风。</p>
 <section id="roomLobby" hidden><div class="lobbyHeading"><h2>房间大厅</h2><button id="hideLobby" class="secondary">返回当前房间</button></div><label for="roomSearch">查找房间</label><input id="roomSearch" type="text" maxlength="64" placeholder="房间名或房主"><div id="lobbyRooms"></div><p id="roomLobbyStatus" class="small" role="status"></p></section>
 <div id="roomWorkspace" class="layout" data-narrow-panel="members">
-<nav class="mobileRoomNav" aria-label="房间面板"><button type="button" data-mobile-room="members" aria-pressed="true">成员</button><button type="button" data-mobile-room="chat" aria-pressed="false">消息</button><button type="button" data-mobile-room="tools" aria-pressed="false">房间</button></nav>
+<nav class="mobileRoomNav" aria-label="房间面板"><button type="button" data-mobile-room="members" aria-pressed="true">成员</button><button type="button" data-mobile-room="chat" aria-pressed="false">消息</button></nav>
 <nav class="roomNav" aria-label="房间导航">
-  <button id="navLobby" type="button" class="secondary">房间大厅</button>
-  <button id="navCurrent" type="button" aria-current="page">当前房间</button>
-  <h2>成员</h2>
-  <ul id="navMembers"></ul>
+  <button id="navLobby" class="iconControl" type="button" aria-label="房间大厅" title="房间大厅" ><span data-icon="lobby"></span></button>
+  <button id="navCurrent" class="iconControl" type="button" aria-label="当前房间" title="当前房间" aria-current="page"><span data-icon="room"></span></button>
+  <div id="roomRailRooms" class="roomRailRooms" aria-label="公开房间"></div>
+  <a class="iconControl" href="/lobby?create=1" aria-label="创建房间" title="创建房间" ><span data-icon="plus"></span></a>
+  <button id="invite" class="iconControl" type="button" aria-label="邀请朋友" title="邀请朋友" ><span data-icon="invite"></span></button>
+  <button id="manageRoom" class="iconControl" type="button" aria-label="管理房间" title="管理房间" hidden><span data-icon="settings"></span></button>
+  <a class="iconControl" href="/account" aria-label="个人资料" title="个人资料" target="_blank" rel="noopener"><span data-icon="person"></span></a>
+  <button id="audioSettings" class="iconControl" type="button" aria-label="连接与音频设置" title="连接与音频设置" ><span data-icon="settings"></span></button>
+  <button id="leave" class="iconControl" type="button" aria-label="退出房间" title="退出房间" disabled><span data-icon="leave"></span></button>
 </nav>
 <section class="people"><div class="peopleHead"><h2>房间成员</h2><span class="small" id="memberCaption">每个人的音量只对你生效</span></div><p class="small" id="memberEmpty">进入房间后，成员会显示在这里。</p><div id="members"></div>
 <div id="cameraGallery" class="cameraGallery" aria-label="成员摄像头"></div>
@@ -29,18 +48,37 @@
   </div>
 </section></section>
 <aside class="sideStack roomSide" aria-label="房间消息与管理">
-  <div class="railTop"><span class="badge neutral" id="connectionBadge" data-phase="idle">尚未连接</span><div class="roomTabs" role="group" aria-label="右侧面板"><button type="button" data-room-panel="chat" aria-pressed="true" aria-controls="chatPanel">消息</button><button type="button" data-room-panel="tools" aria-pressed="false" aria-controls="roomTools">房间</button></div></div>
+  <div class="railTop"><h2>消息</h2><span class="badge neutral" id="connectionBadge" data-phase="idle">尚未连接</span></div>
   <section class="chatPanel" id="chatPanel" aria-label="房间消息">
     <ol id="chatMessages" class="chatMessages" role="log" aria-label="房间消息记录" tabindex="0"></ol>
     <p id="chatStatus" class="small chatStatus" role="status">进入房间后可以发消息</p>
     <form id="chatForm" class="chatForm">
+      <div class="composerActions">
+        <button id="chatFile" class="iconControl" type="button" aria-label="选择附件" title="选择附件" data-chat-file disabled><span data-icon="file"></span></button>
+        <input type="file" hidden>
+        <button id="chatEmoji" class="iconControl" type="button" aria-label="表情" title="表情" data-emoji-button aria-expanded="false" disabled><span data-icon="emoji"></span></button>
+        <button type="button" class="mini" data-chat-cancel hidden>取消附件</button>
+        <div data-chat-emoji class="emojiMenu" aria-label="表情" hidden></div>
+      </div>
       <textarea aria-label="房间消息" placeholder="发消息给房间成员" rows="2" maxlength="1000" disabled></textarea>
       <button type="submit" disabled>发送</button>
     </form>
   </section>
-  <section class="card roomTools" id="roomTools" hidden>
-    <h2>我的音乐</h2>
-    <label for="sourceSelect">音乐来源</label>
+
+</aside>
+</div>
+<p id="videoStandby" class="small viewStandby" role="status" hidden>另一窗口正在处理画面。切换会结束该窗口的摄像头或屏幕共享。</p>
+<dialog id="micControl" class="controlPanel" aria-labelledby="micControlTitle">
+  <div class="dialogHead"><h2 id="micControlTitle">麦克风</h2><button type="button" class="secondary" data-close-panel>关闭</button></div>
+  <div class="micDock"><button id="microphone" aria-pressed="false" disabled>开启麦克风</button><select id="talkMode" aria-label="发言方式" disabled><option value="free">自由发言</option><option value="ptt">按键说话</option></select></div><div><label for="micGain">麦克风 <output id="micGainValue">100%</output></label><div class="volume"><button class="mini" id="micDown" disabled aria-label="降低麦克风增益">−</button><input id="micGain" type="range" min="0" max="400" value="100" disabled><button class="mini" id="micUp" disabled aria-label="提高麦克风增益">＋</button></div><div class="meter" aria-hidden="true"><div id="micLevel"></div></div></div><label for="micDevice">真实麦克风</label><select id="micDevice" disabled><option value="">系统默认麦克风</option></select><div class="buttons" style="margin-top:20px"><button id="noiseSuppression" class="secondary" aria-pressed="true" disabled>麦克风降噪：开</button><button id="bindKey" class="secondary" disabled>说话键：V</button></div><p class="small" id="noiseHint">降噪只处理麦克风，音乐独立传送。</p><p class="small" id="pttHint">软件支持游戏后台按键说话。</p>
+</dialog>
+<dialog id="speakerControl" class="controlPanel" aria-labelledby="speakerControlTitle">
+  <div class="dialogHead"><h2 id="speakerControlTitle">房间收听</h2><button type="button" class="secondary" data-close-panel>关闭</button></div>
+  <div><button id="speakerToggle" aria-pressed="true" disabled>收听：开</button><label for="speakerGain">房间收听 <output id="speakerGainValue">100%</output></label><div class="volume"><button class="mini" id="speakerDown" disabled aria-label="降低收听音量">−</button><input id="speakerGain" type="range" min="0" max="200" value="100" disabled><button class="mini" id="speakerUp" disabled aria-label="提高收听音量">＋</button></div></div><div id="outputWrap"><label for="outputDevice">耳机或扬声器</label><select id="outputDevice" disabled><option value="">默认听音设备</option></select></div>
+</dialog>
+<dialog id="musicControl" class="controlPanel" aria-labelledby="musicControlTitle">
+  <div class="dialogHead"><h2 id="musicControlTitle">音乐共享</h2><button type="button" class="secondary" data-close-panel>关闭</button></div>
+  <label for="sourceSelect">音乐来源</label>
     <select id="sourceSelect" aria-describedby="sourceHint" disabled><option value="">进入房间后选择音源</option></select>
     <p class="small" id="sourceHint">进入房间后可选择软件窗口或浏览器标签页。</p>
     <div class="buttons musicActions">
@@ -53,37 +91,26 @@
     <div id="clientHelp" class="musicClientHelp" hidden>
       <a id="download" href="/downloads/VoiceBridgeSetup.exe" data-installer>下载 Windows 版</a>
     </div>
-    <div class="roomActions"><button id="invite" type="button" class="secondary">邀请朋友</button><button id="manageRoom" type="button" class="secondary" hidden>管理房间</button></div>
-  </section>
-</aside>
-</div>
-<section class="audioDock" id="audioDock" aria-label="声音与画面控制">
-  <button id="resumeAudio" type="button" class="secondary resumeAudioButton" hidden>恢复浏览器声音</button><div class="micDock"><button id="microphone" aria-pressed="false" disabled>开启麦克风</button><select id="talkMode" aria-label="发言方式" disabled><option value="free">自由发言</option><option value="ptt">按键说话</option></select></div><div><label for="micGain">麦克风 <output id="micGainValue">100%</output></label><div class="volume"><button class="mini" id="micDown" disabled aria-label="降低麦克风增益">−</button><input id="micGain" type="range" min="0" max="400" value="100" disabled><button class="mini" id="micUp" disabled aria-label="提高麦克风增益">＋</button></div><div class="meter" aria-hidden="true"><div id="micLevel"></div></div></div><div><button id="speakerToggle" aria-pressed="true" disabled>收听：开</button><label for="speakerGain">房间收听 <output id="speakerGainValue">100%</output></label><div class="volume"><button class="mini" id="speakerDown" disabled aria-label="降低收听音量">−</button><input id="speakerGain" type="range" min="0" max="200" value="100" disabled><button class="mini" id="speakerUp" disabled aria-label="提高收听音量">＋</button></div></div>
-  <div class="videoDock" id="videoDock" role="group" aria-label="摄像头和屏幕共享">
-    <div class="buttons">
-      <button id="cameraStart" type="button" class="mini" aria-pressed="false" disabled>摄像头：关</button>
-      <button id="screenStart" type="button" class="mini" aria-pressed="false" disabled>屏幕共享：关</button>
-      <button id="videoActivate" type="button" class="mini" hidden>在此页使用画面</button>
-      <button id="videoSettings" type="button" class="mini" aria-haspopup="dialog" aria-controls="videoSettingsDialog">画面设置</button>
-    </div>
-    <p class="small" id="videoStandby" role="status" hidden>另一窗口正在处理画面。切换会结束该窗口的摄像头或屏幕共享。</p>
-    <div class="videoFeedback">
-      <p id="cameraStatus" class="small" role="status"></p>
-      <p id="screenStatus" class="small" role="status"></p>
-    </div>
-  </div>
-  <p class="small dockHint" id="pttHint">软件支持游戏后台按键说话。</p>
-</section>
+
+</dialog>
+<dialog id="screenControl" class="controlPanel" aria-labelledby="screenControlTitle">
+  <div class="dialogHead"><h2 id="screenControlTitle">屏幕共享</h2><button type="button" class="secondary" data-close-panel>关闭</button></div>
+  <button id="screenStart" type="button" aria-pressed="false" disabled>屏幕共享：关</button> <button id="videoSettings" class="secondary" aria-haspopup="dialog" aria-controls="videoSettingsDialog">画质与声音</button><p id="screenStatus" class="small" role="status"></p>
+</dialog>
+<dialog id="cameraControl" class="controlPanel" aria-labelledby="cameraControlTitle">
+  <div class="dialogHead"><h2 id="cameraControlTitle">摄像头</h2><button type="button" class="secondary" data-close-panel>关闭</button></div>
+  <button id="cameraStart" type="button" aria-pressed="false" disabled>摄像头：关</button>  <div id="cameraDeviceWrap" hidden><button type="button" class="cameraStage" id="cameraLocalStage" aria-label="放大我的摄像头" title="点击放大" aria-haspopup="dialog" aria-expanded="false" aria-controls="mediaZoom" hidden><video id="cameraPreview" autoplay playsinline muted hidden></video></button><label for="cameraDevice">摄像头设备</label><select id="cameraDevice"><option value="">系统默认摄像头</option></select></div>
+<p id="cameraStatus" class="small" role="status"></p>
+</dialog>
 <dialog id="videoSettingsDialog" aria-labelledby="videoSettingsTitle">
   <div class="dialogHead"><h2 id="videoSettingsTitle">画面设置</h2><button id="closeVideoSettings" type="button" class="secondary">关闭</button></div>
-  <div id="cameraDeviceWrap" hidden><button type="button" class="cameraStage" id="cameraLocalStage" aria-label="放大我的摄像头" title="点击放大" aria-haspopup="dialog" aria-expanded="false" aria-controls="mediaZoom" hidden><video id="cameraPreview" autoplay playsinline muted hidden></video></button><label for="cameraDevice">摄像头设备</label><select id="cameraDevice"><option value="">系统默认摄像头</option></select></div>
   <div class="screenToolbar"><div class="screenPreferences"><label for="screenQuality">画质</label><select id="screenQuality" disabled><option value="smooth">流畅 · 720p / 30帧</option><option value="balanced">均衡 · 1080p / 30帧</option><option value="clear" selected>清晰优先 · 1080p / 最高60帧</option></select><label><input id="screenAuto" type="checkbox" checked disabled> 自动调整，优先保障声音与清晰度</label></div><span class="small" id="screenRelay"></span></div>
   <div class="screenNetwork" id="screenNetwork">自动画质优先保障人声与音乐。</div>
   <div id="screenOwnSound" class="screenSoundBox"><div class="screenSoundRow"><div id="screenSourceWrap"><label for="screenSource">我的共享声音来源</label><select id="screenSource" disabled><option value="">选择本机音源</option></select></div><button id="screenSound" class="secondary" aria-pressed="false" disabled>共享声音：关</button><div><label for="screenSoundGain">共享声音音量 <output id="screenSoundGainValue">100%</output></label><input id="screenSoundGain" type="range" min="0" max="100" value="100" disabled></div></div><p class="small" id="screenSoundHint">与音乐共享使用同一程序音源，只发送一次。</p><p class="small">暂停或结束画面不会改变人声和音乐；如需停止声音，请关闭“共享声音”。屏幕每次由你主动选择，加入房间不会自动共享。</p></div>
   <div id="screenViewerSound" class="screenSoundBox" hidden><label for="screenListenGain">共享者的程序声音（只影响我） <output id="screenListenGainValue">100%</output></label><input id="screenListenGain" type="range" min="0" max="100" value="100"><p class="small">与成员列表中该成员的音乐音量同步，不改变对方的人声。</p></div>
 </dialog>
-<dialog id="settingsDialog" aria-labelledby="settingsTitle"><div class="dialogHead"><h2 id="settingsTitle">音频设置</h2><button id="closeSettings" class="secondary">关闭</button></div><label for="micDevice">真实麦克风</label><select id="micDevice" disabled><option value="">系统默认麦克风</option></select><div id="outputWrap"><label for="outputDevice">耳机或扬声器</label><select id="outputDevice" disabled><option value="">默认听音设备</option></select></div><div class="buttons" style="margin-top:20px"><button id="noiseSuppression" class="secondary" aria-pressed="true" disabled>麦克风降噪：开</button><button id="bindKey" class="secondary" disabled>说话键：V</button></div><p class="small" id="noiseHint">降噪只处理麦克风，音乐独立传送。</p><p class="small warn" id="overload" hidden>音量偏高，请降低增益以避免失真。</p><details class="advanced"><summary>网络与音频统计</summary><label><input id="autoBuffer" type="checkbox" checked disabled> 自动选择网络缓冲</label><div class="net" id="network">等待音频连接</div><p class="small" id="metrics">48 kHz 立体声音乐，音乐与人声独立传输。</p></details></dialog>
-<dialog id="manageDialog" aria-labelledby="manageTitle"><div class="dialogHead"><h2 id="manageTitle">管理房间</h2><button id="closeManage" class="secondary">关闭</button></div><label for="managedName">房间名</label><input id="managedName" type="text" maxlength="32"><label><input id="managedPublic" type="checkbox">公开到房间大厅</label><p class="small">停止公开后，不再接受新的公开加入；房间内的成员继续连麦。</p><button id="saveRoom" style="margin-top:20px">保存房间设置</button></dialog>
+<dialog id="settingsDialog" aria-labelledby="settingsTitle"><div class="dialogHead"><h2 id="settingsTitle">音频设置</h2><button id="closeSettings" class="secondary">关闭</button></div><p class="small warn" id="overload" hidden>音量偏高，请降低增益以避免失真。</p><details class="advanced"><summary>网络与音频统计</summary><label><input id="autoBuffer" type="checkbox" checked disabled> 自动选择网络缓冲</label><div class="net" id="network">等待音频连接</div><p class="small" id="metrics">48 kHz 立体声音乐，音乐与人声独立传输。</p></details></dialog>
+<dialog id="manageDialog" aria-labelledby="manageTitle"><div class="dialogHead"><h2 id="manageTitle">管理房间</h2><button id="closeManage" class="secondary">关闭</button></div><label for="managedName">房间名</label><input id="managedName" type="text" maxlength="32"><fieldset class="coverPicker"><legend>房间封面</legend><div id="managedCover"></div></fieldset><label><input id="managedPublic" type="checkbox">公开到房间大厅</label><p class="small">停止公开后，不再接受新的公开加入；房间内的成员继续连麦。</p><button id="saveRoom" style="margin-top:20px">保存房间设置</button></dialog>
 <dialog id="mediaZoom" class="mediaZoom" aria-labelledby="mediaZoomTitle">
   <figure>
     <div class="mediaZoomStage" id="mediaZoomStage">

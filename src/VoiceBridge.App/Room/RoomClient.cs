@@ -64,7 +64,7 @@ public sealed partial class RoomClient : IAsyncDisposable
             string origin = RoomService.DefaultOrigin;
             using var request = new HttpRequestMessage(HttpMethod.Post, origin + "/api/rooms")
             {
-                Content = new StringContent(JsonSerializer.Serialize(new { name = creation.Name, @public = creation.Public, publicKey = creation.Public ? Convert.ToHexStringLower(creation.Key) : null }), Encoding.UTF8, "application/json")
+                Content = new StringContent(JsonSerializer.Serialize(new { name = creation.Name, @public = creation.Public, coverId = creation.CoverId, publicKey = creation.Public ? Convert.ToHexStringLower(creation.Key) : null }), Encoding.UTF8, "application/json")
             };
             request.Headers.Add("Idempotency-Key", creation.RequestId);
             request.Headers.Add("X-VoiceBridge-Client", AppRelease.Version);
@@ -116,7 +116,7 @@ public sealed partial class RoomClient : IAsyncDisposable
         finally { configurationGate.Release(); }
     }
     public void Rename(string name) => Queue(new { type = "rename", name = ProfileSettings.CleanName(name) });
-    public void Manage(string name, bool isPublic) => Queue(new { type = "room:update", name, @public = isPublic, publicKey = isPublic ? Convert.ToHexString(Invite.Key).ToLowerInvariant() : null });
+    public void Manage(string name, bool isPublic, string? coverId = null) => Queue(new { type = "room:update", name, @public = isPublic, coverId, publicKey = isPublic ? Convert.ToHexString(Invite.Key).ToLowerInvariant() : null });
     public void Kick(string member) => Queue(new { type = "member:kick", memberId = member });
     private void SaveAudioPreferences() { var value = Audio.Options; profile.Save(profile.Read() with { NoiseSuppression=value.NoiseSuppression, MicrophoneGain=value.MicrophoneGain, SpeakerGain=value.SpeakerGain, MusicGain=value.MusicGain, TalkMode=value.TalkMode, TalkKey=value.TalkKey, MicrophoneId=value.MicrophoneId, OutputId=value.OutputId }); }
     private void Queue(object value)
@@ -160,10 +160,10 @@ public sealed partial class RoomClient : IAsyncDisposable
                     string wsOrigin = Invite.Origin.Replace("https:", "wss:", StringComparison.Ordinal).Replace("http:", "ws:", StringComparison.Ordinal);
                     await transport.ConnectAsync(new Uri(wsOrigin + $"/api/rooms/{Invite.RoomId}/voice"), sessionStop.Token).WaitAsync(TimeSpan.FromSeconds(12), stop.Token);
                     object request = MemberId.Length > 0 && resumeToken is not null
-                        ? new { type = "join", version = 4, chatVersion = 1, role = "desktop", token = Invite.Token, resume = new { memberId = MemberId, token = resumeToken } }
+                        ? new { type = "join", version = 4, chatVersion = 2, role = "desktop", token = Invite.Token, resume = new { memberId = MemberId, token = resumeToken } }
                         : transfer is {} ticket
-                            ? new { type = "join", version = 4, chatVersion = 1, role = "desktop", transfer = ticket }
-                            : new { type = "join", version = 4, chatVersion = 1, role = "desktop", token = Invite.Token, name = Name, hostToken = writer, canResume = true, nativeControls = true, joinNonce };
+                            ? new { type = "join", version = 4, chatVersion = 2, role = "desktop", transfer = ticket }
+                            : new { type = "join", version = 4, chatVersion = 2, role = "desktop", token = Invite.Token, name = Name, hostToken = writer, canResume = true, nativeControls = true, joinNonce };
                     await SendAsync(transport, JsonSerializer.SerializeToUtf8Bytes(request, RoomCipher.JsonOptions), false, sessionStop.Token);
                     var welcomed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     var receive = ReceiveLoopAsync(transport, welcomed, sessionStop.Token); var send = SendLoopAsync(transport, sessionStop.Token);
@@ -173,7 +173,7 @@ public sealed partial class RoomClient : IAsyncDisposable
                         if (first != welcomed.Task) { if (receive.IsCompleted) await receive; throw new TimeoutException("入房响应超时"); }
                         await welcomed.Task; attempt = 0;
                         Interlocked.Exchange(ref lastReceived, Environment.TickCount64); Interlocked.Exchange(ref lastPong, Environment.TickCount64); networkReady = true; Audio.SetNetworkConnected(true); SendFlags();
-                        if(chatSupported)Queue(new { type = "welcome:ack" });
+                        if(chatVersion>0)Queue(new { type = "welcome:ack" });
                         SyncChat(); Status = "已连接"; joined.TrySetResult(); Changed?.Invoke();
                         await await Task.WhenAny(receive, send);
                     }
@@ -183,7 +183,7 @@ public sealed partial class RoomClient : IAsyncDisposable
                 catch (Exception ex) when (ex is WebSocketException or IOException or HttpRequestException or InvalidOperationException or TimeoutException or OperationCanceledException or JsonException or CryptographicException)
                 {
                     ClearQueues();
-                    chatSupported = false;
+                    chatVersion = 0;
                     string? terminalReason = (int)transport.HttpStatusCode switch
                     {
                         401 => "登录已失效，请重新登录",
@@ -276,7 +276,7 @@ public sealed partial class RoomClient : IAsyncDisposable
             {
                 case "welcome":
                     MemberId = root.GetProperty("id").GetString()!; ControlToken = root.GetProperty("controlToken").GetString()!;
-                    chatSupported = root.TryGetProperty("chatVersion", out var chatVersion) && chatVersion.GetInt32() == 1;
+                    chatVersion = root.TryGetProperty("chatVersion", out var negotiated) && negotiated.TryGetInt32(out int value) ? value : 0;
                     if(root.TryGetProperty("transferred",out var moved)&&moved.GetBoolean())
                     {
                         transfer=null;

@@ -5,6 +5,39 @@ import {startServer} from './test-server.mjs';
 import {createAuth} from '../auth.mjs';
 import {RoomCrypto} from '../web/crypto.js';
 const password='一起听歌 一起开黑 secure-2026',master='1'.repeat(64),publishKeyHash=createHash('sha256').update(master).digest('hex');
+test('attached controllers and room members share encrypted attachments while outsiders and legacy clients are isolated',async()=>{
+ const f=await fixture();try{
+  const author=await f.register('attachment-owner@example.com','发布文件'),other=await f.register('attachment-member@example.com','在房间'),outsider=await f.register('attachment-outsider@example.com','其他房间');
+  const {data:room}=await f.call('/api/rooms',{name:'文件验收',coverId:'r3'},author.token);
+  const native=await f.join(room,author,{role:'desktop',hostToken:room.writeToken,nativeControls:true,chatVersion:2});
+  const controller=await f.join(room,author,{role:'controller',memberId:native.id,controlToken:native.controlToken,chatVersion:2});
+  const reader=await f.join(room,other,{chatVersion:2});
+  assert.equal(controller.id,native.id);assert.equal(f.service.peers.size,2);
+  assert.equal((await reader.next(m=>m.type==='room')).coverId,'r3');
+  const id='e'.repeat(32),cipher=new RoomCrypto(room.id,'a'.repeat(64)),plaintext=new TextEncoder().encode('这是测试文件。');
+  const endpoint=f.service.url+'/api/rooms/'+room.id+'/attachments/'+id;
+  const headers=token=>({Authorization:'Bearer '+token});
+  const bytes=await cipher.encryptAttachment(id,plaintext);
+  assert.equal((await fetch(endpoint,{headers:headers(outsider.token)})).status,403);
+  assert.equal((await fetch(endpoint,{headers:headers(other.token)})).status,404);
+  assert.equal((await fetch(endpoint,{method:'PUT',headers:headers(author.token),body:bytes})).status,201);
+  assert.equal((await fetch(endpoint,{headers:headers(other.token)})).status,404);
+  const packet=await cipher.sealChat(controller.id,id,JSON.stringify({name:'test.txt',size:plaintext.length,image:false}),id);
+  controller.socket.send(JSON.stringify(packet));
+  const notice=await reader.next(m=>m.type==='chat:message'&&m.attachmentId===id);
+  assert.equal((await native.next(m=>m.type==='chat:message'&&m.id===id)).sequence,notice.sequence);
+  assert.equal(JSON.parse(await cipher.openChat(notice)).name,'test.txt');
+  const downloaded=await fetch(endpoint,{headers:headers(other.token)});
+  assert.equal(downloaded.status,200);
+  assert.deepEqual(new Uint8Array(await cipher.decryptAttachment(id,await downloaded.arrayBuffer())),plaintext);
+  const left=once(reader.socket,'close');reader.socket.send('{"type":"leave"}');await left;
+  assert.equal((await fetch(endpoint,{headers:headers(other.token)})).status,403);
+  const legacy=await f.join(room,other,{chatVersion:1});
+  legacy.socket.send('{"type":"chat:sync","after":0}');
+  controller.socket.send(JSON.stringify(await cipher.sealChat(controller.id,'d'.repeat(32),'文字照常可见')));
+  assert.equal(await cipher.openChat(await legacy.next(m=>m.type==='chat:message')),'文字照常可见');
+ }finally{await f.close();}
+});
 async function fixture(options={}){
  const directory=await mkdtemp(path.join(os.tmpdir(),'vb-auth-')),mail=[],clients=[];
  const service=await startServer({port:0,host:'127.0.0.1',publicRooms:true,publishKeyHash,authRequired:true,authOptions:{directory,freeRemaining:20,sendMail:async value=>mail.push(value),...options}});

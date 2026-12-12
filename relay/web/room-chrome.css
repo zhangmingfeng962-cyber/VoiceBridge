@@ -1,0 +1,80 @@
+@import url('/preset-picker.css');
+
+html:not(.embedded){--bg:#11151c;--surface:#1a202b;--raised:#26303e;--room-line:#303a47}
+.roomTop{gap:14px;min-height:78px}
+.toolbarGroup{display:flex;align-items:center;gap:6px}
+.titleLine{display:flex;align-items:baseline;gap:12px;min-width:0}
+.titleLine h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.titleLine .badge{font-size:12px;color:var(--muted)}
+.iconControl{display:inline-grid;place-items:center;width:44px;height:44px;min-height:44px;padding:0;box-sizing:border-box;flex:none;color:#c0ccd9;background:#202833;border:1px solid #344150;border-radius:10px;text-decoration:none;position:relative}
+.iconControl>span{display:grid;place-items:center;pointer-events:none}
+.iconControl svg{width:19px;height:19px}
+.iconControl>img{width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.iconControl[data-active=true],.iconControl[aria-current=page]{color:#8bd6df;background:#223944;border-color:#54818c}
+.iconControl[data-active=true]::after{content:'';position:absolute;right:6px;top:6px;width:5px;height:5px;border-radius:50%;background:#80c9d5}
+.iconControl:hover:not(:disabled),.iconControl:focus-visible{color:#f5fafb;background:#2b3a49;border-color:#6e97a3}
+.iconControl:disabled{opacity:.55}
+html:not(.embedded) .layout{grid-template-columns:60px minmax(0,1fr) minmax(262px,326px);gap:16px}
+.roomNav{padding:7px;align-items:center;gap:7px}
+.roomNav .iconControl{text-align:center;border-radius:9px;padding:0}
+.roomRailRooms{display:flex;flex-direction:column;gap:7px;align-items:center}
+.roomRailRooms:empty{display:none}
+.roomSide .railTop{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.roomSide .railTop h2{margin:0}
+#members{grid-template-columns:repeat(auto-fill,minmax(153px,198px));gap:12px;align-content:start}
+#members .member{display:block;padding:0;position:relative;overflow:visible;background:#1a202b;border:1px solid #303b4b;border-radius:12px}
+#members .memberVisual{position:relative;aspect-ratio:1;width:100%;min-width:0;overflow:hidden;border-radius:11px 11px 4px 4px;background:#243341}
+#members .memberVisual:has(.memberCamera:empty) .memberIdentity{position:absolute;inset:0;width:100%;height:100%;transform:none;display:grid;place-items:center;background:none;border:0;border-radius:0}
+#members .memberVisual:has(.memberCamera:empty) :is(.memberAvatar,.memberInitial){width:100%;height:100%;border-radius:0;border:0;object-fit:cover;display:grid;place-items:center;font-size:32px}
+#members .memberVisual .memberCamera:not(:empty){position:absolute;inset:0;width:100%;height:100%;min-width:0}
+#members .memberCamera :is(.cameraTile,.cameraStage,video){width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;aspect-ratio:auto;border-radius:0}
+#members .memberInfo{padding:9px 11px 10px}
+#members .memberName{margin:0;font-size:14px}
+#members .memberStatus{margin:2px 0 0;min-height:0}
+.memberMenuButton.iconControl{position:absolute;z-index:3;right:5px;top:5px;width:36px;height:36px;min-height:36px;background:#16222de8;border-color:#6a8590;opacity:0;pointer-events:none}
+.member:hover .memberMenuButton,.member:focus-within .memberMenuButton,.memberMenuButton[aria-expanded=true]{opacity:1;pointer-events:auto}
+.memberMenu{position:fixed;margin:0;inset:auto;width:min(238px,calc(100vw - 16px));max-height:calc(100dvh - 16px);background:#202a37;color:#eef4fc;border:1px solid #465568;border-radius:10px;padding:12px;box-shadow:0 10px 30px #060b1399;overflow:auto}
+.memberMenu .memberVolumes{margin:0;padding:0}
+.memberMenu .memberActions{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.memberMenu .memberProfile{display:inline-block;padding:6px 4px}
+.controlPanel{background:#1a202b;border-color:#455566;width:min(430px,calc(100vw - 24px));max-height:85dvh}
+.controlPanel .dialogHead{margin-bottom:12px}
+.controlPanel .micDock{margin-bottom:10px}
+.controlPanel .volume{margin-bottom:6px}
+.controlPanel #cameraDeviceWrap .cameraStage{margin:12px 0}
+.controlPanel .buttons,.controlPanel .musicActions{margin:10px 0}
+.viewStandby{margin:0}
+.chatForm{position:relative}
+.composerActions{display:flex;gap:6px;flex-wrap:wrap;align-items:center;grid-column:1/-1}
+.composerActions .iconControl{width:36px;height:36px;min-height:36px;padding:0;background:#25303e;color:#d7e2ef}
+.emojiMenu{position:absolute;bottom:98%;left:12px;z-index:7;display:grid;grid-template-columns:repeat(7,1fr);gap:3px;width:min(244px,calc(100% - 24px));padding:7px;border-radius:10px;border:1px solid #455568;background:#1b2533;box-shadow:0 10px 22px #0d1526aa}
+.emojiMenu button{width:100%;min-height:30px;padding:2px;background:transparent;font-size:17px}
+.emojiMenu button:hover,.emojiMenu button:focus-visible{background:#334755}
+.chatFileActions{display:flex;gap:5px;margin:5px 0}
+.chatFileActions button{min-height:30px;padding:4px 10px;border-radius:6px;background:#243b49;color:#a9e2e8;font-size:12px}
+.chatImage{display:block;max-width:100%;max-height:180px;object-fit:contain;border-radius:7px;margin-top:6px}
+.embedded .roomTop .brand,.embedded .roomTop .localToolbar,.embedded #openMusic,.embedded .roomIdentity{display:none}
+.embedded .roomTop{display:none}
+.embedded #members{grid-template-columns:repeat(auto-fill,minmax(144px,188px));justify-content:start}
+@media(min-width:761px) and (min-height:650px){
+  html:not(.embedded) main{grid-template:"top" auto "connect" auto "status" auto "workspace" minmax(0,1fr) "footer" auto/minmax(0,1fr)}
+  #videoStandby{grid-area:status;justify-self:end;align-self:start}
+}
+@media(max-width:900px){
+  html:not(.embedded) .layout{grid-template-columns:minmax(0,1fr);gap:10px}
+  .roomNav{display:flex;flex-direction:row;justify-content:start;overflow-x:auto;gap:6px;padding:6px}
+  .roomRailRooms{flex-direction:row;gap:6px}
+  .roomTop{gap:9px;flex-wrap:wrap;min-height:0;padding-top:10px}
+  .roomTop .brand{margin-right:4px}
+  .roomTop .roomIdentity{order:5;flex-basis:100%}
+  .roomTop .shareToolbar{margin-left:auto}
+  #members,.embedded #members{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}
+}
+@media(max-width:520px){
+  .roomTop .iconControl{width:42px;height:42px;min-height:42px}
+  .roomTop .brand{font-size:0;gap:0}
+  .roomTop .brand img{width:25px;height:25px}
+  .controlPanel{margin:auto auto 10px}
+  .chatPanel{min-height:min(55dvh,420px)}
+}
+@media(pointer:coarse){.memberMenuButton.iconControl{opacity:1;pointer-events:auto;width:44px;height:44px;min-height:44px}}
