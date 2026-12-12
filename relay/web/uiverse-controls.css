@@ -129,6 +129,18 @@ button[role="switch"]:is(.vb-slide-switch,.vb-speaker-switch),button.vb-enter {
   color:var(--text,#f5f5f2); text-align:start; line-height:1.25;
 }
 button.vb-enter { font-size:13px; font-weight:600; }
+/* From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/soft-octopus-29
+   MIT License, Copyright (c) vinodjangid07 (Vinod Jangid) */
+.vb-entry-glyph { position:relative; display:grid; flex:none; place-items:center; inline-size:40px; block-size:40px; transition:transform .5s; }
+.vb-entry-bar { position:absolute; inline-size:70%; block-size:4px; border-radius:4px; background:#b05cff; transition:transform .5s,inline-size .5s; }
+.vb-entry-bar:first-child { transform:translateY(-14px); }
+.vb-entry-bar:nth-child(2) { inline-size:100%; transition-duration:.8s; }
+.vb-entry-bar:last-child { transform:translateY(14px); }
+.vb-enter[aria-busy=true] .vb-entry-glyph { transform:rotate(180deg); }
+.vb-enter[aria-busy=true] .vb-entry-bar:first-child { inline-size:100%; transform:rotate(45deg); }
+.vb-enter[aria-busy=true] .vb-entry-bar:nth-child(2) { transform:scaleX(0); transition-duration:.5s; }
+.vb-enter[aria-busy=true] .vb-entry-bar:last-child { inline-size:100%; transform:rotate(-45deg); }
+.vb-enter:disabled:not([aria-busy=true]) .vb-entry-glyph { opacity:.4; }
 button:is(.vb-slide-switch,.vb-enter,.vb-speaker-switch):disabled { color:#999; background:transparent; }
 :is(.vb-slide-switch,.vb-enter,.vb-speaker-switch):disabled:not([aria-busy="true"]) > :is(.vb-slide-track,.vb-speaker-disc) { opacity:.52; }
 button:is(.vb-slide-switch,.vb-enter,.vb-speaker-switch):hover:not(:disabled) { filter:none; }
@@ -144,8 +156,7 @@ button:is(.vb-slide-switch,.vb-enter,.vb-speaker-switch):hover:not(:disabled) { 
   background:#ecf0f3; box-shadow:-8px -4px 8px #fff,8px 4px 12px #d1d9e6;
   transform:translate3d(-75%,0,0); transition:transform .4s cubic-bezier(.85,.05,.18,1.35);
 }
-.vb-slide-switch[aria-checked="true"] .vb-slide-indicator,
-.vb-enter:is([aria-busy="true"],:active:not(:disabled)) .vb-slide-indicator { transform:translate3d(25%,0,0); }
+.vb-slide-switch[aria-checked="true"] .vb-slide-indicator { transform:translate3d(25%,0,0); }
 .vb-slide-label,.vb-switch-label { min-inline-size:0; overflow-wrap:anywhere; }
 
 button.vb-speaker-switch[role="switch"] { min-block-size:50px; padding:0; }

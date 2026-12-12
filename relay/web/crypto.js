@@ -17,4 +17,13 @@ export class RoomCrypto{
   }
   async sealControl(id,connectionId,sequence,command){const iv=crypto.getRandomValues(new Uint8Array(12)),data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode.encode(`${this.room}|control|${id}|${connectionId}|${sequence}`)},await this.key(`VoiceBridge control v2|${id}|${connectionId}`),encode.encode(JSON.stringify(command)));return {type:'control',connectionId,sequence,iv:b64(iv),data:b64(new Uint8Array(data))};}
   async openState(id,connectionId,message){if(message.connectionId!==connectionId)return null;const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(message.iv),additionalData:encode.encode(`${this.room}|state|${id}|${connectionId}|${message.sequence}`)},await this.key(`VoiceBridge state v2|${id}|${connectionId}`),un64(message.data));return JSON.parse(new TextDecoder().decode(plain));}
+  async sealChat(memberId,id,text){
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode.encode(`${this.room}|chat|${memberId}|${id}`)},await this.key('VoiceBridge chat v1'),encode.encode(text));
+    return {type:'chat:send',id,iv:b64(iv),data:b64(new Uint8Array(encrypted))};
+  }
+  async openChat({memberId,id,iv,data}){
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(iv),additionalData:encode.encode(`${this.room}|chat|${memberId}|${id}`)},await this.key('VoiceBridge chat v1'),un64(data));
+    return new TextDecoder('utf-8',{fatal:true}).decode(plain);
+  }
 }

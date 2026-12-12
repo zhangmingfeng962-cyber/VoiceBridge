@@ -3,11 +3,12 @@ import {mkdtemp,readFile,rm} from 'node:fs/promises';import os from 'node:os';im
 import {createHash} from 'node:crypto';import {once} from 'node:events';import WebSocket from 'ws';
 import {startServer} from './test-server.mjs';
 import {createAuth} from '../auth.mjs';
+import {RoomCrypto} from '../web/crypto.js';
 const password='一起听歌 一起开黑 secure-2026',master='1'.repeat(64),publishKeyHash=createHash('sha256').update(master).digest('hex');
 async function fixture(options={}){
  const directory=await mkdtemp(path.join(os.tmpdir(),'vb-auth-')),mail=[],clients=[];
  const service=await startServer({port:0,host:'127.0.0.1',publicRooms:true,publishKeyHash,authRequired:true,authOptions:{directory,freeRemaining:20,sendMail:async value=>mail.push(value),...options}});
- const call=async(route,body,token,method='POST')=>{const response=await fetch(service.url+route,{method,headers:{'Content-Type':'application/json','X-VoiceBridge-Client':'desktop',...(token?{Authorization:'Bearer '+token}:{})},...(method==='GET'?{}:{body:JSON.stringify(body||{})})});return {status:response.status,data:await response.json(),headers:response.headers};};
+ const call=async(route,body,token,method='POST',headers={})=>{const response=await fetch(service.url+route,{method,headers:{'Content-Type':'application/json','X-VoiceBridge-Client':'desktop',...(token?{Authorization:'Bearer '+token}:{}),...headers},...(method==='GET'?{}:{body:JSON.stringify(body||{})})});return {status:response.status,data:await response.json(),headers:response.headers};};
  async function verified(address,purpose='register'){assert.equal((await call('/api/auth/code',{address,purpose})).status,200);const code=mail.findLast(m=>m.address===address).code;const response=await call('/api/auth/verify',{address,purpose,code});assert.equal(response.status,200);return {ticket:response.data.verificationToken,code};}
  async function register(address='friend@example.com',nickname='朋友'){const {ticket}=await verified(address);const response=await call('/api/auth/register',{verificationToken:ticket,password,nickname});assert.equal(response.status,200,JSON.stringify(response.data));return response.data;}
  async function join(room,identity,extra={}){const socket=new WebSocket(service.url.replace('http:','ws:')+'/api/rooms/'+room.id+'/voice',{origin:service.url,headers:{Authorization:'Bearer '+identity.token}});clients.push(socket);const messages=[],waiters=[];socket.on('message',bytes=>{const message=JSON.parse(bytes);messages.push(message);for(const w of [...waiters])if(w.match(message)){waiters.splice(waiters.indexOf(w),1);w.done(message);}});const next=match=>{const found=messages.find(match);if(found)return Promise.resolve(found);return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Auth test message timeout')),2500);waiters.push({match,done:value=>{clearTimeout(timer);resolve(value);}});});};await once(socket,'open');socket.send(JSON.stringify({type:'join',version:4,role:'browser',token:room.listenToken,name:'spoofed',canResume:true,...extra}));return {socket,next,...await next(m=>m.type==='welcome')};}
@@ -24,6 +25,48 @@ test('registration requires one-use email verification; password login and priva
   const login=await f.call('/api/auth/login',{address:'friend@example.com',password});assert.equal(login.status,200);assert.equal(login.data.user.id,identity.user.id);assert.equal(login.data.user.nickname,'玩家一');assert.equal('email' in login.data.user,false);
   const profile=await f.call('/api/me',{nickname:'已改名'},login.data.token,'PATCH');assert.equal(profile.data.user.nickname,'已改名');
   const bytes=await readFile(path.join(f.directory,'accounts.sqlite-wal'));assert.equal(bytes.includes(Buffer.from(password)),false);
+ }finally{await f.close();}
+});
+test('creation retries return one room and rate limits identify the account',async()=>{
+ const f=await fixture();try{
+  const first=await f.register(),second=await f.register('another@example.com','其他账号');
+  const create=(who,key=undefined,name='重试建房')=>f.call('/api/rooms',{name},who.token,'POST',key?{'Idempotency-Key':key}:{});
+  const retry='a'.repeat(32),created=await Promise.all([create(first,retry),create(first,retry)]);
+  assert.deepEqual(created.map(r=>r.status).sort(),[200,201]);assert.deepEqual(created[0].data,created[1].data);
+  assert.equal((await create(first,retry,'新内容')).data.code,'request_conflict');
+  const initial=await f.join(created[0].data,first,{hostToken:created[0].data.writeToken});
+  let left=once(initial.socket,'close');initial.socket.send('{"type":"leave"}');await left;
+  for(let n=0;n<3;n++){
+   const room=await create(first);assert.equal(room.status,201);
+   const member=await f.join(room.data,first,{hostToken:room.data.writeToken});left=once(member.socket,'close');member.socket.send('{"type":"leave"}');await left;
+  }
+  const limited=await create(first);assert.equal(limited.data.code,'create_rate_limited');assert.ok(Number(limited.headers.get('retry-after'))>0);
+  const other=await create(second,retry);assert.equal(other.status,201);assert.notEqual(other.data.id,created[0].data.id);
+  assert.equal((await create(first,retry)).data.id,created[0].data.id);
+ }finally{await f.close();}
+});
+
+test('initial join retry keeps the seat and encrypted chat catches up across roles',async()=>{
+ const f=await fixture();try{
+  const owner=await f.register(),friend=await f.register('chat@example.com','聊天成员');
+  const {data:room}=await f.call('/api/rooms',{},owner.token);
+  const joinNonce='e'.repeat(32),first=await f.join(room,owner,{joinNonce,chatVersion:1});
+  const retried=await f.join(room,owner,{joinNonce,chatVersion:1});assert.equal(retried.id,first.id);assert.equal(f.service.peers.size,1);
+  retried.socket.send('{"type":"welcome:ack"}');
+  const native=await f.join(room,friend,{role:'desktop',nativeControls:true,chatVersion:1});
+  const cipher=new RoomCrypto(room.id,'a'.repeat(64)),text='<b>同频测试</b>',packet=await cipher.sealChat(retried.id,'c'.repeat(32),text);
+  retried.socket.send(JSON.stringify(packet));
+  const heard=await native.next(m=>m.type==='chat:message');assert.equal(heard.name,owner.user.nickname);assert.equal(await cipher.openChat(heard),text);
+  await assert.rejects(cipher.openChat({...heard,memberId:native.id}));assert.doesNotMatch(JSON.stringify(heard),/同频测试|example.com/);
+  retried.socket.send(JSON.stringify(packet));
+  const lost=once(native.socket,'close');native.socket.terminate();await lost;
+  const next=await cipher.sealChat(retried.id,'d'.repeat(32),'断线期间');retried.socket.send(JSON.stringify(next));
+  await retried.next(m=>m.type==='chat:message'&&m.id===next.id);
+  const resumed=await f.join(room,friend,{role:'desktop',chatVersion:1,resume:{memberId:native.id,token:native.resumeToken}});
+  resumed.socket.send(JSON.stringify({type:'chat:sync',after:heard.sequence}));
+  const history=await resumed.next(m=>m.type==='chat:history');assert.deepEqual(history.messages.map(m=>m.sequence),[heard.sequence+1]);
+  assert.equal(await cipher.openChat(history.messages[0]),'断线期间');
+  assert.equal(resumed.id,native.id);
  }finally{await f.close();}
 });
 test('password reset revokes existing sessions and does not allow code reuse',async()=>{

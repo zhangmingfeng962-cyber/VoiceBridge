@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using VoiceBridge.App.Accounts;
 
 namespace VoiceBridge.App;
 
@@ -94,5 +95,32 @@ internal static class ConnectionRoute
 
         var results = await Task.WhenAll(Probe(SystemClient, false), Probe(DirectClient, true));
         return $"系统设置 · {results[0]}\n应用直连 · {results[1]}";
+    }
+
+    public static async Task<string> CheckRoomAsync(AccountClient account)
+    {
+        string origin = account.Origin;
+        async Task<string> ResolveDnsAsync()
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            try { return (await Dns.GetHostAddressesAsync(new Uri(origin).Host, limit.Token)).Length > 0 ? "已解析" : "没有解析结果"; }
+            catch (Exception ex) when (ex is SocketException or OperationCanceledException) { return Describe(ex, origin, Direct); }
+        }
+        async Task<string> CheckEndpointAsync(string path, string unavailable, bool login)
+        {
+            if (login && account.Bearer is null) return "尚未登录";
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            using var request = new HttpRequestMessage(HttpMethod.Get, origin + path);
+            if (login && account.Bearer is {} bearer) request.Headers.Authorization = new("Bearer", bearer);
+            try
+            {
+                using var response = await For(origin).SendAsync(request,HttpCompletionOption.ResponseHeadersRead,limit.Token);
+                if (login && response.StatusCode == HttpStatusCode.Unauthorized) return "登录已失效";
+                return response.IsSuccessStatusCode ? "已验证" : $"{unavailable}（HTTP {(int)response.StatusCode}）";
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException) { return Describe(ex,origin,Direct); }
+        }
+        var results = await Task.WhenAll(ResolveDnsAsync(), CheckAsync(origin), CheckEndpointAsync("/api/me","账号服务暂不可用",true), CheckEndpointAsync("/api/lobby/rooms","大厅暂不可用",false));
+        return $"当前路径 · {(Direct?"应用直连":"系统设置")}\nDNS · {results[0]}\nHTTPS · {results[1]}\n登录 · {results[2]}\n大厅 · {results[3]}";
     }
 }

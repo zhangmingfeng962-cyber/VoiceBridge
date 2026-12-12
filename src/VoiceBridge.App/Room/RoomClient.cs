@@ -11,7 +11,7 @@ using VoiceBridge.Core;
 
 namespace VoiceBridge.App.Room;
 
-public sealed class RoomClient : IAsyncDisposable
+public sealed partial class RoomClient : IAsyncDisposable
 {
     private ClientWebSocket? socket;
     private readonly CancellationTokenSource stop = new();
@@ -28,6 +28,7 @@ public sealed class RoomClient : IAsyncDisposable
     private readonly Func<IRoomAudio, Task> startAudio;
     private Task? sessionLoop, stateLoop;
     private string? writer, connectionId, resumeToken,transfer;
+    private string joinNonce = Guid.NewGuid().ToString("N");
     private bool transferredMicrophone;
     private RoomCipher? cipher;
     private long stateSequence, controlSequence = -1, appliedRevision, configurationRevision, lastReceived, lastPing, lastPong;
@@ -53,25 +54,30 @@ public sealed class RoomClient : IAsyncDisposable
     public event Action? Changed;
     public RoomClient(ProfileStore? profileStore = null, Func<DesktopAudio, Task>? audioStart = null, Func<Action<byte,byte[]>, IRoomAudio>? audioFactory = null, Func<string,string?>? authentication = null)
     { authorization=authentication??(origin=>origin==RoomService.DefaultOrigin?AccountClient.Current.Bearer:null);profile = profileStore ?? AppRelease.Profiles(); startAudio = audioStart is null ? engine => engine.StartAsync() : engine => audioStart((DesktopAudio)engine); Audio = audioFactory?.Invoke(PublishAudio) ?? new DesktopAudio(PublishAudio); }
-    public async Task CreateAsync(string name, string? roomName = null, bool publicRoom = false)
+    public Task CreateAsync(string name, string? roomName = null, bool publicRoom = false) =>
+        CreateAndJoinAsync(new RoomCreation(roomName ?? name + "的房间", publicRoom), name);
+
+    internal async Task CreateAndJoinAsync(RoomCreation creation, string name)
     {
-        string origin = RoomService.DefaultOrigin;
-        var client = ConnectionRoute.For(origin);
-        using var health = JsonDocument.Parse(await client.GetStringAsync(origin+"/health", stop.Token));
-        if (!health.RootElement.TryGetProperty("protocol", out var version) || version.GetInt32() < 3) throw new InvalidOperationException("中继尚未升级到新版音乐房间。");
-        byte[] rootKey = RandomNumberGenerator.GetBytes(32);
-        using var request = new HttpRequestMessage(HttpMethod.Post,origin+"/api/rooms")
+        if (creation.Invite is null)
         {
-            Content = new StringContent(JsonSerializer.Serialize(new { name = roomName ?? name + "的房间", @public = publicRoom, publicKey = publicRoom ? Convert.ToHexString(rootKey).ToLowerInvariant() : null }), Encoding.UTF8, "application/json")
-        };
-        request.Headers.Add("X-VoiceBridge-Client",AppRelease.Version);
-        if(authorization(origin) is {} bearer)request.Headers.Authorization=new("Bearer",bearer);
-        using var created = await client.SendAsync(request,stop.Token);
-        if ((int)created.StatusCode == 429) throw new InvalidOperationException("当前房间已满或建房过于频繁，请稍后重试。");
-        created.EnsureSuccessStatusCode();
-        using var json = JsonDocument.Parse(await created.Content.ReadAsStringAsync(stop.Token)); var root = json.RootElement;
-        Invite = new(origin, root.GetProperty("id").GetString()!, root.GetProperty("listenToken").GetString()!, rootKey, publicRoom); writer = root.GetProperty("writeToken").GetString();
-        await JoinAsync(Invite, name);
+            string origin = RoomService.DefaultOrigin;
+            using var request = new HttpRequestMessage(HttpMethod.Post, origin + "/api/rooms")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { name = creation.Name, @public = creation.Public, publicKey = creation.Public ? Convert.ToHexStringLower(creation.Key) : null }), Encoding.UTF8, "application/json")
+            };
+            request.Headers.Add("Idempotency-Key", creation.RequestId);
+            request.Headers.Add("X-VoiceBridge-Client", AppRelease.Version);
+            if (authorization(origin) is {} bearer) request.Headers.Authorization = new("Bearer", bearer);
+            using var created = await ConnectionRoute.For(origin).SendAsync(request, stop.Token);
+            await RoomRequestException.CheckAsync(created, "房间暂时无法创建，请重试", stop.Token);
+            using var json = JsonDocument.Parse(await created.Content.ReadAsStringAsync(stop.Token));
+            var root = json.RootElement;
+            creation.Invite = new(origin, root.GetProperty("id").GetString()!, root.GetProperty("listenToken").GetString()!, creation.Key, creation.Public);
+            creation.OwnerToken = root.GetProperty("writeToken").GetString();
+        }
+        joinNonce = creation.JoinNonce;
+        await JoinAsync(creation.Invite, name, creation.OwnerToken);
     }
     public async Task JoinAsync(RoomInvite invite, string name, string? hostToken = null, string? transferTicket = null)
     {
@@ -85,7 +91,8 @@ public sealed class RoomClient : IAsyncDisposable
         }
         cipher = new(invite.Key, invite.RoomId); Status = "正在连接音乐房间…"; running = true;
         sessionLoop = Task.Run(SessionLoopAsync);
-        await joined.Task.WaitAsync(TimeSpan.FromSeconds(20), stop.Token);
+        try { await joined.Task.WaitAsync(TimeSpan.FromSeconds(30), stop.Token); }
+        catch (TimeoutException) { throw new RoomRequestException("timeout", "入房连接超时，请检查网络后重试"); }
         if(transferTicket is null)await startAudio(Audio);
         else if(transferredMicrophone)await Audio.ApplyAsync(Audio.Options with{Microphone=true,Sharing=false});
         Audio.SetNetworkConnected(Connected); SendFlags();
@@ -131,7 +138,8 @@ public sealed class RoomClient : IAsyncDisposable
     }
     private async Task SessionLoopAsync()
     {
-        long recoveryStarted = 0; int attempt = 0;
+        int attempt = 0;
+        bool renewAdmission = false;
         try
         {
             while (!stop.IsCancellationRequested)
@@ -142,15 +150,20 @@ public sealed class RoomClient : IAsyncDisposable
                 if(authorization(Invite.Origin) is {} bearer)transport.Options.SetRequestHeader("Authorization","Bearer "+bearer); transport.Options.KeepAliveInterval = TimeSpan.FromSeconds(15); transport.Options.CollectHttpResponseDetails = true;
                 try
                 {
+                    if (renewAdmission && Invite.UsesAdmission)
+                    {
+                        Invite = await LobbyClient.ResolveAsync(Invite.RoomId, sessionStop.Token, Invite.Origin);
+                        renewAdmission = false;
+                    }
                     var originUri = new Uri(Invite.Origin);
                     if (originUri.Scheme != "https" && !originUri.IsLoopback) throw new InvalidOperationException("房间必须使用 HTTPS");
                     string wsOrigin = Invite.Origin.Replace("https:", "wss:", StringComparison.Ordinal).Replace("http:", "ws:", StringComparison.Ordinal);
                     await transport.ConnectAsync(new Uri(wsOrigin + $"/api/rooms/{Invite.RoomId}/voice"), sessionStop.Token).WaitAsync(TimeSpan.FromSeconds(12), stop.Token);
                     object request = MemberId.Length > 0 && resumeToken is not null
-                        ? new { type = "join", version = 4, role = "desktop", token = Invite.Token, resume = new { memberId = MemberId, token = resumeToken } }
+                        ? new { type = "join", version = 4, chatVersion = 1, role = "desktop", token = Invite.Token, resume = new { memberId = MemberId, token = resumeToken } }
                         : transfer is {} ticket
-                            ? new { type = "join", version = 4, role = "desktop", transfer = ticket }
-                            : new { type = "join", version = 4, role = "desktop", token = Invite.Token, name = Name, hostToken = writer, canResume = true, nativeControls = true };
+                            ? new { type = "join", version = 4, chatVersion = 1, role = "desktop", transfer = ticket }
+                            : new { type = "join", version = 4, chatVersion = 1, role = "desktop", token = Invite.Token, name = Name, hostToken = writer, canResume = true, nativeControls = true, joinNonce };
                     await SendAsync(transport, JsonSerializer.SerializeToUtf8Bytes(request, RoomCipher.JsonOptions), false, sessionStop.Token);
                     var welcomed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     var receive = ReceiveLoopAsync(transport, welcomed, sessionStop.Token); var send = SendLoopAsync(transport, sessionStop.Token);
@@ -158,8 +171,10 @@ public sealed class RoomClient : IAsyncDisposable
                     {
                         var first = await Task.WhenAny(welcomed.Task, receive, Task.Delay(15000, sessionStop.Token));
                         if (first != welcomed.Task) { if (receive.IsCompleted) await receive; throw new TimeoutException("入房响应超时"); }
-                        await welcomed.Task; recoveryStarted = 0; attempt = 0;
-                        Interlocked.Exchange(ref lastReceived, Environment.TickCount64); Interlocked.Exchange(ref lastPong, Environment.TickCount64); networkReady = true; Audio.SetNetworkConnected(true); SendFlags(); Status = "已连接"; joined.TrySetResult(); Changed?.Invoke();
+                        await welcomed.Task; attempt = 0;
+                        Interlocked.Exchange(ref lastReceived, Environment.TickCount64); Interlocked.Exchange(ref lastPong, Environment.TickCount64); networkReady = true; Audio.SetNetworkConnected(true); SendFlags();
+                        if(chatSupported)Queue(new { type = "welcome:ack" });
+                        SyncChat(); Status = "已连接"; joined.TrySetResult(); Changed?.Invoke();
                         await await Task.WhenAny(receive, send);
                     }
                     finally { sessionStop.Cancel(); transport.Abort(); try { await Task.WhenAll(receive, send); } catch (Exception) { } }
@@ -168,14 +183,45 @@ public sealed class RoomClient : IAsyncDisposable
                 catch (Exception ex) when (ex is WebSocketException or IOException or HttpRequestException or InvalidOperationException or TimeoutException or OperationCanceledException or JsonException or CryptographicException)
                 {
                     ClearQueues();
-                    if (transport.HttpStatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound) { Status = "房间已关闭或邀请失效"; joined.TrySetException(ex); break; }
+                    chatSupported = false;
+                    string? terminalReason = (int)transport.HttpStatusCode switch
+                    {
+                        401 => "登录已失效，请重新登录",
+                        403 => "房间已关闭或访问权限失效",
+                        404 => "房间已关闭或邀请已过期",
+                        _ => null
+                    };
                     if (ex is RoomDisconnected expired && expired.Code == 4010)
-                    { MemberId = ""; resumeToken = null; sequences[0] = sequences[1] = 0; seenRoster = false; connectionId = null; if (Invite.Public) { try { Invite = await LobbyClient.ResolveAsync(Invite.RoomId, stop.Token, Invite.Origin); } catch (Exception failure) when (failure is InvalidOperationException or HttpRequestException) { Status = failure.Message; break; } } continue; }
-                    if (ex is RoomDisconnected terminal && terminal.Code is 1000 or 4001 or 4003 or 4004 or 4009 or 4011 or 4012 or 4013)
-                    { Status = terminal.Code == 4013 ? "接管邀请已过期或账号不同，请从网页重新打开软件。" : terminal.Code == 4012 ? "此账号已在另一窗口或设备加入该房间" : terminal.Code == 4009 ? "房间已满，最多 8 人" : terminal.Code == 4010 ? "重连保留时间已结束，请重新加入房间" : "房间已结束或连接权限失效，请重新加入"; joined.TrySetException(terminal.Code is 4012 or 4013 ? new InvalidOperationException(Status) : ex); break; }
-                    if (!joined.Task.IsCompletedSuccessfully) { Status = "无法连接房间：" + ex.Message; joined.TrySetException(ex); break; }
-                    recoveryStarted = recoveryStarted == 0 ? Environment.TickCount64 : recoveryStarted;
-                    Status = "网络波动，正在自动重连… 音频上行已暂停"; Changed?.Invoke();
+                    {
+                        MemberId = ""; resumeToken = null; sequences[0] = sequences[1] = 0; seenRoster = false; connectionId = null;
+                        joinNonce = Guid.NewGuid().ToString("N");
+                        renewAdmission = Invite.UsesAdmission;
+                    }
+                    if (ex is RoomDisconnected terminal) terminalReason ??= terminal.Code switch
+                    {
+                        4001 => "此连接已由新的连接接管",
+                        4003 => "登录或房间权限已失效，请重新登录后进入",
+                        4004 => "房间已关闭或邀请已过期",
+                        4009 => "房间已满，最多 8 人",
+                        4011 => "你已被移出房间",
+                        4012 => "此账号已在另一窗口或设备加入该房间",
+                        4013 => "接管邀请已过期或账号不同，请从网页重新打开软件",
+                        4014 => "此连接已由新的设备接管",
+                        4015 => "服务器的房间额度已满，请等其他房间空闲后重试",
+                        4016 when Invite.UsesAdmission => null,
+                        4016 => "邀请已过期或无效，请让朋友重新发送",
+                        _ => null
+                    };
+                    if (ex is RoomRequestException { Code: "login_required" or "room_closed" or "room_full" or "room_capacity" or "removed" }) terminalReason = ex.Message;
+                    if (terminalReason is not null)
+                    {
+                        Status = terminalReason;
+                        joined.TrySetException(new RoomRequestException(transport.HttpStatusCode == System.Net.HttpStatusCode.NotFound ? "room_closed" : "entry_stopped", terminalReason));
+                        break;
+                    }
+                    if (resumeToken is null && Invite.UsesAdmission) renewAdmission = true;
+                    Status = joined.Task.IsCompletedSuccessfully ? "正在重连，关麦和音量选择已保留" : "正在重试入房";
+                    Changed?.Invoke();
                     double delay = Math.Min(5000, 500 * Math.Pow(2, Math.Min(attempt++, 4))) * (.8 + Random.Shared.NextDouble() * .2);
                     await Task.Delay(TimeSpan.FromMilliseconds(delay), stop.Token);
                 }
@@ -230,6 +276,7 @@ public sealed class RoomClient : IAsyncDisposable
             {
                 case "welcome":
                     MemberId = root.GetProperty("id").GetString()!; ControlToken = root.GetProperty("controlToken").GetString()!;
+                    chatSupported = root.TryGetProperty("chatVersion", out var chatVersion) && chatVersion.GetInt32() == 1;
                     if(root.TryGetProperty("transferred",out var moved)&&moved.GetBoolean())
                     {
                         transfer=null;
@@ -260,8 +307,12 @@ public sealed class RoomClient : IAsyncDisposable
                 case "controllerDetached": connectionId = null; SendFlags(); break;
                 case "control": await HandleControlAsync(root); break;
                 case "room": Room = root.Deserialize<LobbyRoom>(RoomCipher.JsonOptions); if (Room is not null) Invite = Invite with { Public = Room.Public }; Changed?.Invoke(); break;
-                case "invitation": if (RoomCipher.IsHex(root.GetProperty("token").GetString() ?? "",64)) Invite = Invite with { Token = root.GetProperty("token").GetString()! }; break;
+                case "invitation": if (RoomCipher.IsHex(root.GetProperty("token").GetString() ?? "",64)) Invite = Invite with { Token = root.GetProperty("token").GetString()!, UsesAdmission = false }; break;
                 case "room:error": Status = root.GetProperty("error").GetString() ?? "房间操作未完成"; Changed?.Invoke(); break;
+                case "chat:resync": SyncChat(); break;
+                case "chat:history": foreach (var message in root.GetProperty("messages").EnumerateArray()) ReadChat(message); break;
+                case "chat:message": ReadChat(root); break;
+                case "chat:error": RejectChat(root); break;
             }
         }
     }

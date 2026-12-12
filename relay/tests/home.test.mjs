@@ -18,13 +18,14 @@ test('public landing is separate from invited room and displays the registered I
     assert.equal((await fetch(service.url+'/home.js')).headers.get('content-type'),'text/javascript; charset=utf-8');
   }finally{await service.stop();}
 });
-test('Beta download links are pinned to the tested GitHub prerelease',async()=>{
+test('Beta download links remain on the isolated preview origin',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'voicebridge-beta-home-'));
   const service=await startServer({port:0,host:'127.0.0.1',origin:'http://localhost',channel:'preview',authRequired:true,
     publishKeyHash:createHash('sha256').update('test').digest('hex'),authOptions:{directory,previewInviteHash:'b'.repeat(64)}});
   try{
     const {release}=await (await fetch(service.url+'/health')).json();
-    const installer='https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/download/v'+release+'/VoiceBridgeSetup.exe';
+    assert.equal(release,'0.17.0-beta.1');
+    const installer='/downloads/VoiceBridgeSetup.exe';
     for(const route of ['/','/lobby','/room/'+'a'.repeat(32)]){
       const page=await (await fetch(service.url+route)).text();
       assert.ok(page.includes('href="'+installer+'"'),route);

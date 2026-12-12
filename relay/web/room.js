@@ -4,17 +4,19 @@ import {installControlEffects,refreshVolumeEffects,refreshSelectEffects} from '.
 import {decorateRoomEntry,setRoomEntryBusy,setToggle} from './uiverse-controls.js';
 import {currentUser,loginRedirect,accountApi} from './auth-client.js';
 import {RoomRuntime,RuntimeSocket} from './room-runtime.js';
-import {RoomCrypto} from './crypto.js';
+import {hex,RoomCrypto} from './crypto.js';
 import {BrowserAudio} from './audio.js';
 import {membershipCues} from './room-events.js';
 import {ScreenView} from './screen-view.js';
 import {readPreferences,savePreferences,cleanNickname} from './preferences.js';
 import {getRooms,renderRooms,publicAdmission,publicLink} from './lobby.js';
-import {openRoom} from './open-room.js';
+import {openRoom,takeRoomEntry} from './open-room.js';
 import {readRecovery,saveRecovery} from './room-recovery.js';
+import {RoomChatPanel} from './room-chat.js';
 const el=id=>document.getElementById(id),room=location.pathname.match(/^\/rooms?\/([a-f0-9]{32})$/)?.[1],parts=location.hash.slice(1).split('.');
 let token=parts[0],key=parts[1],cipher=room&&/^[a-f0-9]{64}$/.test(parts[1]||'')?new RoomCrypto(room,parts[1]):null;
 let paired=parts[2]==='desktop',nativeId=parts[3],controlToken=parts[4];
+let entryKind=null,joinNonce=null;
 const publicEntry=location.pathname.startsWith('/rooms/'),embedded=parts.includes('embedded'),media=embedded&&parts.includes('media');
 if(media)document.documentElement.classList.add('embeddedMedia');
 if(parts.includes('embedded'))document.documentElement.classList.add('embedded');
@@ -24,6 +26,7 @@ const defaults=()=>({microphone:false,noiseSuppression:preferences.noiseSuppress
 let options=defaults(),socket,audio,selfId,connectionId,joined=false,epoch=0,revision=0,pendingRevision=0,controlSequence=0,stateSequence=-1,sendSequence=[0,0],sending=Promise.resolve(),receiving=Promise.resolve(),controlSending=Promise.resolve(),pendingFrames=0,bind=false,roster=[],seenMembers=false,micRequest=0,nativeReady=false,musicPending=null;
 const cards=new Map(),lastReceived=new Map();
 const runtime=new RoomRuntime();runtime.onnotice=message=>text(message);
+const chat=new RoomChatPanel(el('chatForm'),el('chatMessages'),el('chatStatus'));
 let restoredMicrophone=true,accountId=null,lastSpeakerGain=100;const accountChannel=window.BroadcastChannel?new BroadcastChannel('voicebridge.account'):null;if(accountChannel)accountChannel.onmessage=event=>{if(!paired&&accountId&&event.data?.userId!==accountId)void leave('登录账号已变化，请重新进入房间',true);};
 const resumeStorage='voicebridge.resume:'+room;
 function saveResume(){if(!paired&&memberResume)try{saveRecovery(sessionStorage,resumeStorage,accountId,memberResume,options,{token,key});}catch{}}
@@ -39,7 +42,7 @@ const musicModes=[
 ];
 let musicMode='window',musicNotice='';
 let memberResume=null,reconnectTimer,heartbeat,wireEpoch=0,recoveryStarted=0,retryCount=0,restoreController=false,skipMembershipCue=false;
-const connectionState=(message,warn=false)=>{el('connectionBadge').textContent=message;el('connectionBadge').classList.toggle('warn',warn);};
+const connectionState=(message,warn=false)=>{const badge=el('connectionBadge');badge.textContent=message;badge.classList.toggle('warn',warn);badge.dataset.phase=message==='已连接'?'connected':warn?'recovering':'idle';};
 let lastUnderruns=0,audioPressureUntil=0;
 const screenView=new ScreenView({
   memberSlots:id=>{
@@ -68,6 +71,7 @@ const desktopLaunch=new DesktopLaunch({
   goodbye:()=>leave('软件已接管，正在同步程序音源'),
   attach:result=>{
     paired=true;nativeId=result.memberId;controlToken=result.controlToken;
+    showAttachedTools();
     el('desktopJoin').href=desktopColdLink();el('desktopJoin').removeAttribute('aria-disabled');
     void join();
   }
@@ -167,6 +171,9 @@ function memberCard(id){
 }
 function members(){
   el('memberEmpty').hidden=roster.length>0;
+  el('navMembers').replaceChildren(...roster.map(member=>{
+    const item=document.createElement('li');item.textContent=member.name+(member.id===selfId?'（你）':'');item.dataset.online=String(member.connected!==false);item.title=item.textContent;return item;
+  }));
   const mine=roster.find(m=>m.id===selfId);
   if(mine){if(document.activeElement!==el('nickname'))el('nickname').value=mine.name;savePreferences({nickname:mine.name});}
   const present=new Set(roster.map(m=>m.id));
@@ -266,7 +273,7 @@ export async function join(fromGesture=false){
   if(!paired||!embedded){try{const user=await currentUser();accountId=user.id;el('nickname').value=user.nickname;}catch(error){if(error.status===401){loginRedirect();return;}text(error.message);return;}}
   let recovery=null;try{if(!paired)recovery=readRecovery(sessionStorage,resumeStorage,accountId);}catch{}
   if(recovery){options={...options,...recovery.options,microphone:false,sharing:false};if(!cipher&&recovery.admission){token=recovery.admission.token;key=recovery.admission.key;cipher=new RoomCrypto(room,key);}refreshControls();}
-  if(publicEntry&&!cipher){try{const admission=await publicAdmission(room);token=admission.token;key=admission.key;cipher=new RoomCrypto(room,key);}catch(error){text(error.message);return;}}
+   if(publicEntry&&!recovery){try{const admission=await publicAdmission(room);token=admission.token;key=admission.key;cipher=new RoomCrypto(room,key);}catch(error){if(error.status===401){loginRedirect();return;}text(error.message);return;}}
   if(!room||!cipher||!/^[a-f0-9]{64}$/.test(token||'')){text('请打开完整的房间邀请');return;}
   const current=++epoch;seenMembers=false;recoveryStarted=0;retryCount=0;memberResume=recovery?.value||null;restoredMicrophone=recovery?recovery.microphone:true;el('join').disabled=true;connectionState('正在连接');text(recovery?'正在恢复房间与声音设置…':'正在进入音乐房间，入房后自动开启麦克风…');
   try{
@@ -281,15 +288,16 @@ export async function join(fromGesture=false){
   finally{
     if(startingAudio&&startingAudio!==audio&&startingAudio.context)await startingAudio.stop();
     joining=false;
-    if(!joined&&!socket){el('join').disabled=false;setRoomEntryBusy(el('join'),false);}
+     if(!joined&&!socket){el('join').disabled=false;setRoomEntryBusy(el('join'),false);if(entryKind==='create')decorateRoomEntry(el('join'),'重试入房');}
   }
 }
 function networkLost(ws,code=1006){
   if(socket!==ws)return;ws.cleanup?.();socket=null;wireEpoch++;ws.onclose=null;ws.onmessage=null;try{ws.close(4008,'Reconnecting');}catch{}
   if(code===4014&&!paired){audio?.setNetworkConnected(false);desktopLaunch.transferred();return;}
   if(code===4010&&!paired){memberResume=null;selfId=null;lastReceived.clear();audio?.keyUp();}
-  if([1000,4001,4003,4004,4009,4011,4012].includes(code)){void leave(code===4012?'此账号已在另一窗口或设备加入该房间，原连接仍可使用':code===4001?'此连接已由新的控制页或连接接管':code===4003?'登录或房间权限已失效，请重新登录后进入':code===4009?'房间已满，最多 8 人':code===4010?'重连保留时间已结束，请重新加入房间':'房间已关闭或连接权限失效');return;}
-  if(!joined){void leave('暂时无法连接房间，请检查网络后重试');return;}
+  const reason={4001:'此连接已由新的控制页或连接接管',4003:'登录或房间权限已失效，请重新登录后进入',4004:'房间已关闭或邀请已过期',4009:'房间已满，最多 8 人',4011:'你已被移出房间',4012:'此账号已在另一窗口或设备加入该房间，原连接仍可使用',4015:'服务器的房间额度已满，请等其他房间空闲后重试',4016:'邀请已过期或无效，请让朋友重新发送'}[code];
+  if(reason){void leave(reason);return;}
+  if(!joined){void leave(entryKind==='create'?'房间已创建，入房连接超时。请使用「重试入房」。':'入房连接超时，请检查网络后重试');return;}
   audio?.setNetworkConnected(false);recoveryStarted ||= Date.now();restoreController=paired;
   connectionState('正在重连',true);text('网络波动，正在自动重连。关麦和音量选择会保留；退出可停止重试。');
   const wait=Math.min(5000,500*2**Math.min(retryCount++,4))*(.8+Math.random()*.2),current=epoch;
@@ -297,13 +305,17 @@ function networkLost(ws,code=1006){
 }
 function openSocket(current){
   if(current!==epoch)return;
-  const request=paired?{type:'join',version:4,videoVersion:2,videoHandoff:true,role:media?'media':'controller',memberId:nativeId,controlToken,controlOnly:parts.includes('controls')}:{type:'join',version:4,videoVersion:2,role:'browser',knownPublicRoom:publicEntry||!!roomInfo?.public,token,name:cleanNickname(el('nickname').value)||'朋友',hostToken:sessionStorage.getItem('voicebridge-owner:'+room),canResume:true,...(memberResume?{resume:memberResume}:{})};
+  let hostToken;
+  try{hostToken=sessionStorage.getItem('voicebridge-owner:'+room);}catch{}
+  if(!paired)joinNonce??=hex(crypto.getRandomValues(new Uint8Array(16)));
+  const request=paired?{type:'join',version:4,videoVersion:2,videoHandoff:true,role:media?'media':'controller',memberId:nativeId,controlToken,controlOnly:parts.includes('controls')}:{type:'join',version:4,videoVersion:2,chatVersion:1,role:'browser',knownPublicRoom:publicEntry,token,name:cleanNickname(el('nickname').value)||'朋友',hostToken,canResume:true,joinNonce,...(memberResume?{resume:memberResume}:{})};
   const ws=new RuntimeSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/rooms/'+room+'/voice',runtime,room,key,media?'media':paired?'controller':'browser',embedded,request);socket=ws;ws.binaryType='arraybuffer';let pending=0,lastSeen=Date.now();
-  const timeout=setTimeout(()=>networkLost(ws),15000);
+  const timeout=setTimeout(()=>networkLost(ws),22000);
   ws.cleanup=()=>{clearTimeout(timeout);};
   ws.onreconnecting=()=>{
     if(current!==epoch)return;
-    audio?.keyUp();
+    audio?.setNetworkConnected(false);
+    chat.connectionLost('正在重连，恢复后可以继续发消息');
     if(!paired)desktopLaunch.cancel();
     connectionState('正在重连',true);text('网络波动，后台正在恢复连接。关麦与音量选择会保留。');
     if(paired&&window.chrome?.webview)window.chrome.webview.postMessage({type:'refreshAttachment'});
@@ -315,7 +327,7 @@ function openSocket(current){
     if(event.data instanceof ArrayBuffer){if(paired||pending>=24)return;pending++;const wire=wireEpoch;receiving=receiving.then(async()=>{const frame=await cipher.openAudio(event.data);if(current!==epoch||wire!==wireEpoch||frame.id===selfId||!roster.some(m=>m.id===frame.id))return;const identity=frame.id+':'+frame.kind;if(frame.sequence<=(lastReceived.get(identity)??-1))return;lastReceived.set(identity,frame.sequence);audio?.receive(frame);}).catch(()=>text('有一路音频未能解密，请确认完整邀请来自同一房间')).finally(()=>pending--);return;}
     let message;try{message=JSON.parse(event.data);}catch{return;}
     if(message.type==='welcome'){
-      clearTimeout(timeout);sessionStorage.removeItem('voicebridge-owner:'+room);const wasJoined=joined,sameMember=joined&&selfId===message.id;skipMembershipCue=message.resumed===true;joined=true;selfId=message.id;
+      clearTimeout(timeout);try{sessionStorage.removeItem('voicebridge-owner:'+room);}catch{}entryKind=null;const wasJoined=joined,sameMember=joined&&selfId===message.id;skipMembershipCue=message.resumed===true;joined=true;selfId=message.id;
       if(message.resumeToken)memberResume={memberId:selfId,token:message.resumeToken};
       if(paired){connectionId=message.connectionId;stateSequence=-1;controlSequence=0;revision=pendingRevision=0;nativeReady=false;gainPatches=false;clearTimeout(settingsTimer);settingsTimer=null;queuedGains={};queuedConfig=false;}
       retryCount=0;recoveryStarted=0;enabled(true);audio?.setNetworkConnected(true);refreshControls();
@@ -326,10 +338,14 @@ function openSocket(current){
       el('nickname').disabled=false;
       if(paired){for(const id of controlIds)el(id).disabled=true;setToggle(el('microphone'),'正在同步麦克风…',options.microphone);el('roomHint').textContent='本机专属控制页。昵称会记住，邀请朋友请使用“邀请朋友”。';}
       else{
+        joinNonce=null;
+        if(message.chatVersion===1)ws.send(JSON.stringify({type:'welcome:ack'}));
+        chat.connected(cipher,selfId,ws,message.chatVersion===1);
         if(memberResume)void desktopLaunch.ready({id:selfId,resumeToken:memberResume.token,token,key});
         if(!wasJoined){void setBrowserMicrophone(restoredMicrophone);void refreshMicrophones();}else sendFlags();
       }
     }
+    if(!paired&&message.type?.startsWith('chat:'))chat.receive(message);
     if(message.type==='room'){roomInfo=message;el('roomName').textContent=message.name;el('manageRoom').hidden=message.ownerId!==selfId;if(!joined||paired){el('desktopJoin').href=desktopColdLink();el('desktopJoin').removeAttribute('aria-disabled');}members();}
     if(message.type==='room:error')text(message.error);if(message.type==='invitation')token=message.token;
     if(message.type==='desktopConnection'){connectionState(message.connected?'已连接':'客户端正在重连',!message.connected);if(!message.connected)text('Windows 客户端正在重连，音量与开关仍可调整；恢复后同步最新选择。');}
@@ -343,10 +359,11 @@ function openSocket(current){
 async function leave(message='已退出房间',explicit=false){
   clearTimeout(reconnectTimer);reconnectTimer=null;clearInterval(heartbeat);recoveryStarted=0;memberResume=null;try{sessionStorage.removeItem(resumeStorage);}catch{}
   desktopLaunch.cancel();if(media)window.chrome?.webview?.postMessage({type:"mediaUnavailable"});
+  if(explicit)joinNonce=null;
   if(explicit&&paired&&!media&&joined&&socket?.readyState===WebSocket.OPEN){try{socket.send(JSON.stringify(await cipher.sealControl(selfId,connectionId,controlSequence++,{action:'leave'})));}catch{}}
   screenView.leave();epoch++;wireEpoch++;micRequest++;micPending=false;musicPending=null;musicNotice='';lastFlags=null;nativeReady=false;restoreController=false;joined=false;seenMembers=false;lastUnderruns=0;audioPressureUntil=0;clearTimeout(settingsTimer);settingsTimer=null;clearTimeout(persistenceTimer);queuedGains={};queuedConfig=false;
   const old=socket;socket=null;if(old){old.cleanup?.();old.onclose=null;if(!paired&&old.readyState===WebSocket.OPEN)old.send(JSON.stringify({type:'leave'}));old.close();}
-  const oldAudio=audio;audio=null;if(oldAudio)await oldAudio.stop();el('resumeAudio').hidden=true;options={...options,microphone:false,sharing:false};roster=[];members();selfId=null;lastReceived.clear();enabled(false);el('nickname').disabled=false;refreshControls();if(!paired)desktopLaunch.cold(desktopColdLink());connectionState('尚未连接');text(message);
+  const oldAudio=audio;audio=null;if(oldAudio)await oldAudio.stop();el('resumeAudio').hidden=true;options={...options,microphone:false,sharing:false};roster=[];members();selfId=null;lastReceived.clear();chat.reset();enabled(false);if(entryKind==='create'&&!explicit)decorateRoomEntry(el('join'),'重试入房');el('nickname').disabled=false;refreshControls();if(!paired)desktopLaunch.cold(desktopColdLink());connectionState('尚未连接');text(message);
 }
 async function refreshMicrophones(){if(paired||!audio)return;try{const devices=await audio.inputs();choices('micDevice',devices.map(d=>({id:d.deviceId,name:d.label||'麦克风（开启权限后显示名称）'})),options.microphoneId,'系统默认麦克风');}catch{}}
 el('join').addEventListener('click',()=>void join(true));el('leave').addEventListener('click',()=>void leave('已退出房间',true));el('invite').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(simpleInvite());text('入房邀请已复制，不包含你的本机控制权限');}catch{text('请使用 Windows 客户端的“邀请朋友”按钮复制');}});
@@ -429,7 +446,7 @@ try{navigator.mediaDevices?.setCaptureHandleConfig?.({handle:'voicebridge-room',
 window.addEventListener('pagehide',()=>{saveResume();audio?.keyUp();screenView.leave();socket?.close(1001,'Page hidden');void audio?.stop();});window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});el('nickname').value=preferences.nickname;enabled(false);refreshControls();if(paired){el('nickname').value='本机客户端';decorateRoomEntry(el('join'),'连接本机控制');}
 el('invite').disabled=!room||!publicEntry&&(!cipher||!/^[a-f0-9]{64}$/.test(token||''));
 if(paired)void join();
-else void currentUser().then(user=>{accountId=user.id;el('nickname').value=user.nickname;savePreferences({nickname:user.nickname});try{if(readRecovery(sessionStorage,resumeStorage,accountId))void join();}catch{}}).catch(error=>{if(error.status===401)loginRedirect();else text(error.message);});
+else void currentUser().then(user=>{accountId=user.id;el('nickname').value=user.nickname;savePreferences({nickname:user.nickname});entryKind=takeRoomEntry(room);try{if(entryKind||readRecovery(sessionStorage,resumeStorage,accountId))void join();}catch{if(entryKind)void join();}}).catch(error=>{if(error.status===401)loginRedirect();else text(error.message);});
 
 el('resumeAudio').onclick=()=>audio?.resumePlayback();
 
@@ -454,6 +471,20 @@ async function switchRoom(id,button){
   catch(error){switchingRoom=false;button.disabled=false;setRoomEntryBusy(button,false);el('roomLobbyStatus').textContent=error.message;}
 }
 el('showLobby').onclick=event=>{event.preventDefault();el('roomWorkspace').hidden=true;el('roomLobby').hidden=false;void refreshRoomLobby();};el('hideLobby').onclick=()=>{el('roomWorkspace').hidden=false;el('roomLobby').hidden=true;};el('roomSearch').oninput=filterRoomLobby;
+el('navLobby').onclick=()=>el('showLobby').click();el('navCurrent').onclick=()=>el('hideLobby').click();
+const sideTabs=[...document.querySelectorAll('[data-room-panel]')],mobileTabs=[...document.querySelectorAll('[data-mobile-room]')];
+function selectPanel(panel){
+  el('chatPanel').hidden=panel!=='chat';el('roomTools').hidden=panel!=='tools';
+  for(const tab of sideTabs)tab.setAttribute('aria-pressed',String(tab.dataset.roomPanel===panel));
+}
+for(const tab of sideTabs)tab.onclick=()=>selectPanel(tab.dataset.roomPanel);
+for(const tab of mobileTabs)tab.onclick=()=>{
+  const panel=tab.dataset.mobileRoom;el('roomWorkspace').dataset.narrowPanel=panel;
+  for(const choice of mobileTabs)choice.setAttribute('aria-pressed',String(choice===tab));
+  if(panel!=='members')selectPanel(panel);
+};
+function showAttachedTools(){document.querySelector('[data-room-panel=chat]').hidden=true;document.querySelector('[data-mobile-room=chat]').hidden=true;selectPanel('tools');}
+if(paired)showAttachedTools();
 
 document.addEventListener('change',event=>{
   if(event.target.matches?.('input[type=range]')&&settingsTimer)flushOptions();
