@@ -1,0 +1,81 @@
+name: Publish staged VoiceBridge 0.17.0
+on:
+  push:
+    branches: [voicebridge-0.17.0-release]
+    paths: ['.github/workflows/publish-staged-0.17.0.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'zhangmingfeng962-cyber/VoiceBridge' && github.ref == 'refs/heads/voicebridge-0.17.0-release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: '0.17.0'
+      APPROVED_RELEASE: 63afb40bc78d3de4b0e5e82f55ca8bbd1a2f74d0
+      MANIFEST_SHA256: 0cefb2de97e7a18c175f296a2613173e981692a5894f8519bd9d417427c3e3b1
+      FEED_SHA256: 22211cf0ffc66a54ba940211965b54446812b6cfec367bf18128a6d6113280b3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the staged release and the live signed feed
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="deployment/release-transfer-$VERSION.json"
+          printf '%s  %s\n' "$MANIFEST_SHA256" "$manifest" | sha256sum --check --status
+          mkdir finalized
+          site='https://voicebridge-room.cn'
+          ready=false
+          for attempt in $(seq 1 108); do
+            if curl -fsS --max-time 6 "$site/health" -o finalized/health.json &&
+               jq -e --arg version "$VERSION" '.release == $version and .channel == "stable" and .ready and .authRequired' finalized/health.json >/dev/null &&
+               curl -fsS --max-time 6 "$site/updates/releases.win-x64.json" -o finalized/releases.win-x64.json &&
+               printf '%s  %s\n' "$FEED_SHA256" 'finalized/releases.win-x64.json' | sha256sum --check --status &&
+               curl -fsS --max-time 6 "$site/updates/releases.win-x64.json.sig" -o finalized/releases.win-x64.json.sig &&
+               openssl base64 -d -A -in finalized/releases.win-x64.json.sig -out finalized/signature.der &&
+               openssl dgst -sha256 -verify src/VoiceBridge.App/Assets/update-public.pem -signature finalized/signature.der finalized/releases.win-x64.json; then
+              ready=true
+              break
+            fi
+            sleep 5
+          done
+          test "$ready" = true
+      - name: Publish the already verified GitHub draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api -X GET "repos/$GITHUB_REPOSITORY/releases" --paginate --slurp -f per_page=30 > finalized/releases.json
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          version = os.environ['VERSION']
+          root = Path('finalized')
+          manifest = json.loads(Path(f'deployment/release-transfer-{version}.json').read_text())
+          pages = json.loads((root / 'releases.json').read_text())
+          matches = [release for page in pages for release in page if release['tag_name'] == f'v{version}']
+          if len(matches) != 1:
+              raise SystemExit('Expected exactly one staged GitHub draft')
+          release = matches[0]
+          if not release['draft'] or release['prerelease'] or release['target_commitish'] != os.environ['APPROVED_RELEASE']:
+              raise SystemExit('Unexpected draft release or commit')
+          by_name = {asset['name']: asset for asset in release['assets']}
+          for name, expected in manifest['files'].items():
+              asset = by_name.get(name, {})
+              if asset.get('size') != expected['bytes'] or asset.get('digest') != f"sha256:{expected['sha256']}":
+                  raise SystemExit(f'Draft asset differs from the staged release: {name}')
+          for report in ('install-smoke.json', 'delta-verification.json'):
+              if not by_name.get(report, {}).get('digest', '').startswith('sha256:'):
+                  raise SystemExit(f'Missing verification report: {report}')
+          signature = root / 'releases.win-x64.json.sig'
+          lines = [f"{asset['digest'].split(':', 1)[1]}  {name}\n" for name, asset in sorted(by_name.items())]
+          lines.append(f'{hashlib.sha256(signature.read_bytes()).hexdigest()}  {signature.name}\n')
+          (root / 'SHA256SUMS.txt').write_text(''.join(lines), encoding='ascii')
+          PY
+          gh release upload "v$VERSION" finalized/releases.win-x64.json.sig finalized/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY"
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
