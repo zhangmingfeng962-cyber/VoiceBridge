@@ -11,6 +11,8 @@ internal static class ConnectionRoute
 {
     private static readonly HttpClient SystemClient = Create(true);
     private static readonly HttpClient DirectClient = Create(false);
+    private static readonly HttpClient SystemTransfers = Create(true, 20 * 60);
+    private static readonly HttpClient DirectTransfers = Create(false, 20 * 60);
     private static readonly IWebProxy NoProxy = new WebProxy();
     private static volatile bool direct = ReadDirect();
 
@@ -18,15 +20,16 @@ internal static class ConnectionRoute
 
     // Callers use absolute URLs so that injected local test clients and the two allowed hosts stay explicit.
     public static HttpClient For(string origin) => direct && origin == AppRelease.Origin ? DirectClient : SystemClient;
+    public static HttpClient ForTransfer(string origin) => direct && origin == AppRelease.Origin ? DirectTransfers : SystemTransfers;
     public static IWebProxy? ProxyFor(string origin) => direct && origin == AppRelease.Origin ? NoProxy : null;
 
-    private static HttpClient Create(bool proxy) => new(new SocketsHttpHandler
+    private static HttpClient Create(bool proxy, int timeoutSeconds = 18) => new(new SocketsHttpHandler
     {
         UseProxy = proxy,
         AllowAutoRedirect = false,
         ConnectTimeout = TimeSpan.FromSeconds(6),
         PooledConnectionLifetime = TimeSpan.FromMinutes(3)
-    }) { Timeout = TimeSpan.FromSeconds(18) };
+    }) { Timeout = TimeSpan.FromSeconds(timeoutSeconds) };
 
     public static void SetDirect(bool value)
     {

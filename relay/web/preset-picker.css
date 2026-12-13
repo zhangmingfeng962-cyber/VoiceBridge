@@ -1,0 +1,9 @@
+.coverPicker{border:0;margin:15px 0;padding:0;min-inline-size:0}
+.coverPicker legend{color:var(--muted,#bac4d1);font-size:13px;margin-bottom:8px}
+.coverPicker>div,.avatarPresets{display:flex;flex-wrap:wrap;gap:7px}
+button.coverChoice,.avatarPresets button{display:grid;justify-items:center;padding:4px;background:#222a36;border:1px solid #384657;border-radius:9px;color:#f1f5fa;font-size:11px;min-height:40px;gap:4px}
+button.coverChoice[aria-pressed=true],.avatarPresets button[aria-pressed=true]{border-color:#80c9d5;background:#233943}
+.coverChoice img,.avatarPresets img{width:44px;height:44px;border-radius:6px;object-fit:cover}
+.lobbyRoomIdentity{display:flex;align-items:center;gap:12px;min-width:0}
+.lobbyRoomIdentity img{flex:none;width:46px;height:46px;object-fit:cover;border-radius:9px;background:#252d39}
+.lobbyRoomIdentity h2{overflow-wrap:anywhere}

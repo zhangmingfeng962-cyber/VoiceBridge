@@ -12,7 +12,7 @@ fs.mkdirSync(path.join(runtime,'node_modules'),{recursive:true});fs.cpSync(path.
 fs.copyFileSync(path.join(source,'screen-room.mjs'),path.join(runtime,'screen-room.mjs'));
 fs.copyFileSync(path.join(source,'outbound.mjs'),path.join(runtime,'outbound.mjs'));
 fs.copyFileSync(path.join(source,'room-chat.mjs'),path.join(runtime,'room-chat.mjs'));
-for(const name of ['auth.mjs','mail.mjs'])fs.copyFileSync(path.join(source,name),path.join(runtime,name));
+for(const name of ['auth.mjs','mail.mjs','room-attachments.mjs','transfer-budget.mjs','presets.mjs'])fs.copyFileSync(path.join(source,name),path.join(runtime,name));
 for(const name of ['synthetic-capture.js','browser-test.js'])fs.copyFileSync(path.join(fixtures,name),path.join(runtime,'web',name));
 const transport=process.env.VB_TURN_TEST||'',approved=['turn:voicebridge-room.cn:3478?transport=udp','turn:voicebridge-room.cn:3478?transport=tcp','turns:voicebridge-room.cn:5349?transport=tcp'];
 if(transport&&!approved.includes(transport))throw Error('Unapproved TURN test transport');

@@ -2,7 +2,7 @@
 import fs from 'node:fs/promises';import path from 'node:path';import {fileURLToPath,pathToFileURL} from 'node:url';import {createHash,randomBytes} from 'node:crypto';import {once} from 'node:events';import WebSocket from 'ws';
 import {RoomCrypto} from '../web/crypto.js';
 const source=fileURLToPath(new URL('../',import.meta.url)),root=path.resolve('artifacts/account-browser'),runtime=path.join(root,'runtime');await fs.mkdir(runtime,{recursive:true});
-for(const file of ['server.mjs','auth.mjs','auth-store.worker.mjs','mail.mjs','screen-room.mjs','outbound.mjs','room-chat.mjs'])await fs.copyFile(path.join(source,file),path.join(runtime,file));
+for(const file of ['server.mjs','auth.mjs','auth-store.worker.mjs','mail.mjs','screen-room.mjs','outbound.mjs','room-chat.mjs','room-attachments.mjs','transfer-budget.mjs','presets.mjs'])await fs.copyFile(path.join(source,file),path.join(runtime,file));
 await fs.writeFile(path.join(runtime,'package.json'),'{"type":"module"}');await fs.cp(path.join(source,'web'),path.join(runtime,'web'),{recursive:true});for(const dependency of ['ws','pngjs'])await fs.cp(path.join(source,'node_modules',dependency),path.join(runtime,'node_modules',dependency),{recursive:true});
 await fs.copyFile(new URL('./browser/synthetic-capture.js',import.meta.url),path.join(runtime,'web/synthetic-capture.js'));
 const roomHtml=path.join(runtime,'web/room.html');await fs.writeFile(roomHtml,(await fs.readFile(roomHtml,'utf8')).replace('<script type="module"','<script src="/synthetic-capture.js"></script><script type="module"'));

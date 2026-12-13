@@ -42,8 +42,9 @@ public partial class MainWindow : Window
     private string? displayedChatFailure;
     public MainWindow(ProfileStore? settings = null,AccountClient? accountClient=null)
     {
-        account=accountClient??AccountClient.Current;profile = settings ?? AppRelease.Profiles(); InitializeComponent();Title="VoiceBridge "+AppRelease.Version+" · 游戏连麦";VersionText.Text=AppRelease.Version;WindowAppearance.Apply(this);CloseToTrayCheck.IsChecked=profile.Read().CloseToTray; NicknameBox.Text = profile.Read().Nickname; MemberList.ItemsSource = NavMembersList.ItemsSource = memberRows;
-        SelectRoomTab(true);
+        account=accountClient??AccountClient.Current;profile = settings ?? AppRelease.Profiles(); InitializeComponent();Title="VoiceBridge "+AppRelease.Version+" · 游戏连麦";VersionText.Text=AppRelease.Version;WindowAppearance.Apply(this);CloseToTrayCheck.IsChecked=profile.Read().CloseToTray; NicknameBox.Text = profile.Read().Nickname; MemberList.ItemsSource = memberRows;
+        CreateCoverBox.ItemsSource=ManageCoverBox.ItemsSource=RoomPresets.CoversWithDefault;
+        PrepareChatComposer();
         updates = new(() => room?.SessionActive == true || busy);
         updates.Changed += () => Dispatcher.BeginInvoke(() => { UpdateButton.Content = updates.Label; UpdateNotes.Text = updates.Notes; UpdateButton.IsEnabled = !updates.Busy; });
         gainTimer.Tick += FlushGains;
@@ -117,7 +118,7 @@ public partial class MainWindow : Window
     private async Task RefreshLobbyAsync()
     {
         if(pendingEntry is not null)return;
-        try{lobby=await LobbyClient.ListAsync();FilterRooms();if(room is null&&!busy&&!lobbyNotice)StatusText.Text="公开房间 "+lobby.Length+" 个。也可以使用朋友的邀请加入。";}
+        try{lobby=await LobbyClient.ListAsync();FilterRooms();RefreshRoomRail();if(room is null&&!busy&&!lobbyNotice)StatusText.Text="公开房间 "+lobby.Length+" 个。也可以使用朋友的邀请加入。";}
         catch(Exception){if(room is null&&!busy&&!lobbyNotice)StatusText.Text="大厅暂时无法刷新，可使用邀请加入。"; }
     }
     private void FilterRooms()
@@ -125,12 +126,17 @@ public partial class MainWindow : Window
     private void Search_Changed(object sender,TextChangedEventArgs e)=>FilterRooms();
     private async void Refresh_Click(object sender,RoutedEventArgs e){lobbyNotice=false;await RefreshLobbyAsync();}
     private void Lobby_Click(object sender,RoutedEventArgs e){LobbyView.Visibility=Visibility.Visible;RoomView.Visibility=Visibility.Collapsed;ViewTitle.Text="房间大厅";ViewHint.Text="找个房间，和朋友开黑。";_ = RefreshLobbyAsync();}
+    private void RefreshRoomRail()=>RailRoomList.ItemsSource=lobby.Where(entry=>entry.Id!=room?.Invite.RoomId).ToArray();
+    private async void RailRoom_Click(object sender,RoutedEventArgs e)
+    {if(sender is Button {Tag:string id} && lobby.Any(entry=>entry.Id==id&&!entry.IsFull))await JoinTargetAsync(RoomService.DefaultOrigin+"/rooms/"+id);}
     private void ShowRoom()
     {
         LobbyView.Visibility=Visibility.Collapsed;RoomView.Visibility=Visibility.Visible;
         if(mediaPane is null&&room is {} current&&account.User is not null&&current.Invite.Origin==account.Origin)
         {
             var pane=new RoomMediaPane(current,account);
+            pane.ProfileRequested+=()=>Account_Click(this,new RoutedEventArgs());
+            pane.CaptureChanged+=(screen,camera)=>{nativeScreenActive=screen;nativeCameraActive=camera;};
             pane.AvailabilityChanged+=available=>{
                 if(!ReferenceEquals(mediaPane,pane))return;
                 NativeMembers.Visibility=available?Visibility.Collapsed:Visibility.Visible;
@@ -139,6 +145,7 @@ public partial class MainWindow : Window
             mediaPane=pane;pane.Opacity=0;pane.IsHitTestVisible=false;
             MemberViewport.Children.Insert(0,pane);
         }
+        RefreshRoomRail();
         RefreshRoom();
     }
     private void Current_Click(object sender,RoutedEventArgs e){if(room is not null)ShowRoom();}
@@ -158,21 +165,20 @@ public partial class MainWindow : Window
         RoomMembersButton.IsEnabled=compactRail;
         RoomSideButton.IsEnabled=!compactRail;
     }
-    private void ChatTab_Click(object sender,RoutedEventArgs e)=>SelectRoomTab(true);
-    private void RoomTab_Click(object sender,RoutedEventArgs e)=>SelectRoomTab(false);
-    private void SelectRoomTab(bool showChat)
-    {
-        ChatPanel.Visibility=showChat?Visibility.Visible:Visibility.Collapsed;
-        RoomToolsScroll.Visibility=showChat?Visibility.Collapsed:Visibility.Visible;
-        ChatTabButton.Background=new SolidColorBrush(showChat?Color.FromRgb(51,64,80):Color.FromRgb(26,31,41));
-        RoomTabButton.Background=new SolidColorBrush(showChat?Color.FromRgb(26,31,41):Color.FromRgb(51,64,80));
-    }
+    private void ToggleMicPanel_Click(object sender,RoutedEventArgs e)=>MicSettingsPopup.IsOpen=!MicSettingsPopup.IsOpen;
+    private void ToggleSpeakerPanel_Click(object sender,RoutedEventArgs e)=>SpeakerSettingsPopup.IsOpen=!SpeakerSettingsPopup.IsOpen;
+    private void ToggleMusicPanel_Click(object sender,RoutedEventArgs e)=>MusicSettingsPopup.IsOpen=!MusicSettingsPopup.IsOpen;
     private void SendChat_Click(object sender,RoutedEventArgs e)=>SendChat();
     private void ChatInput_KeyDown(object sender,KeyEventArgs e)
-    {if(e.Key==Key.Enter&&Keyboard.Modifiers==ModifierKeys.None){e.Handled=true;SendChat();}}
+    {
+        if(e.Key==Key.V&&Keyboard.Modifiers==ModifierKeys.Control&&TryPasteAttachment()){e.Handled=true;return;}
+        if(e.Key==Key.Enter&&Keyboard.Modifiers==ModifierKeys.None){e.Handled=true;SendChat();}
+    }
     private void SendChat()
     {
-        if(!SendChatButton.IsEnabled||room is null||string.IsNullOrWhiteSpace(ChatInput.Text))return;
+        if(!SendChatButton.IsEnabled||room is null)return;
+        if(attachmentDraft is not null){_ = SendDraftAttachmentAsync(room);return;}
+        if(string.IsNullOrWhiteSpace(ChatInput.Text))return;
         if(ChatInput.Text.Trim().EnumerateRunes().Count()>500){ChatNotice.Text="消息最多 500 字";return;}
         if(room.SendChat(ChatInput.Text)){ChatInput.Clear();ChatNotice.Text="";displayedChatFailure=null;RefreshChat(room);}
     }
@@ -183,18 +189,26 @@ public partial class MainWindow : Window
         if(chatFirst!=first||chatLast!=last||chatCount!=state.Lines.Length)
         {
             bool bottom=ChatScroll.ScrollableHeight-ChatScroll.VerticalOffset<36;
+            RetainChatImages(state.Lines);
             chatFirst=first;chatLast=last;chatCount=state.Lines.Length;ChatLog.ItemsSource=state.Lines;
             if(bottom)Dispatcher.BeginInvoke(ChatScroll.ScrollToEnd,DispatcherPriority.Loaded);
         }
+        SetChatImageConnection(client.AttachmentsAvailable);
         if(state.FailedText is {} failed&&displayedChatFailure!=failed&&ChatInput.Text.Length==0){ChatInput.Text=failed;displayedChatFailure=failed;}
-        if(state.Notice.Length>0||ChatNotice.Text!="消息最多 500 字")ChatNotice.Text=state.Notice;
-        SendChatButton.IsEnabled=client.ChatAvailable&&!state.Sending;
-        SendChatButton.Content=state.Sending?"发送中…":"发送";
+        if(attachmentDraft is { } draft && state.Lines.Any(line=>line.Attachment?.Id==draft.Id)){attachmentDraft=null;ChatNotice.Text="";}
+        if(attachmentDraft is null && (state.Notice.Length>0||ChatNotice.Text!="消息最多 500 字"))ChatNotice.Text=state.Notice;
+        else if(attachmentTransfer is null && state.Notice.Length>0)ChatNotice.Text=state.Notice;
+        SendChatButton.IsEnabled=client.ChatAvailable&&!state.Sending&&attachmentTransfer is null;
+        SendChatButton.Content=attachmentTransfer is not null?"上传中…":state.Sending?"发送中…":attachmentDraft is not null?"发送附件":"发送";
+        ChatFileButton.IsEnabled=client.AttachmentsAvailable&&!state.Sending&&attachmentTransfer is null;
+        ChatEmojiButton.IsEnabled=client.ChatAvailable;
+        ChatCancelButton.Visibility=attachmentDraft is not null?Visibility.Visible:Visibility.Collapsed;
     }
     private void Create_Click(object sender,RoutedEventArgs e)
     {
         if(busy||!EnsureAccount())return;
         RoomNameBox.Text=pendingCreation?.Name??profile.Read().Nickname+"的房间";PublicRoomCheck.IsChecked=pendingCreation?.Public??false;
+        CreateCoverBox.SelectedValue=pendingCreation?.CoverId??"";
         RefreshCreate();OpenDrawer(CreatePanel);
     }
     private async void SubmitCreate_Click(object sender,RoutedEventArgs e)
@@ -202,14 +216,15 @@ public partial class MainWindow : Window
         if(busy)return;
         string name=RoomNameBox.Text.Trim();if(name.Length==0){CreateStatus.Text="请给房间起一个名字。";return;}
         bool publicly=PublicRoomCheck.IsChecked==true;
-        if(pendingCreation is null||pendingCreation.Name!=name||pendingCreation.Public!=publicly)pendingCreation=new(name,publicly);
+        string cover=CreateCoverBox.SelectedValue as string??"";
+        if(pendingCreation is null||pendingCreation.Name!=name||pendingCreation.Public!=publicly||pendingCreation.CoverId!=cover)pendingCreation=new(name,publicly,cover);
         var creation=pendingCreation;CreateStatus.Text="正在连接房间…";
         await ConnectAsync((client,nick)=>client.CreateAndJoinAsync(creation,nick),creation);
     }
     private void RefreshCreate()
     {
         bool created=pendingCreation?.Invite is not null;
-        RoomNameBox.IsEnabled=PublicRoomCheck.IsEnabled=!created;
+        RoomNameBox.IsEnabled=PublicRoomCheck.IsEnabled=CreateCoverBox.IsEnabled=!created;
         SubmitCreateButton.Content=created?"重试入房":"创建并进入";
         ResetCreationButton.Visibility=pendingCreation is null?Visibility.Collapsed:Visibility.Visible;
     }
@@ -236,7 +251,7 @@ public partial class MainWindow : Window
         catch(Exception ex){lobbyNotice=true;entryDiagnostic="尚未进入房间";StatusText.Text=ConnectionRoute.Describe(ex,RoomService.DefaultOrigin,ConnectionRoute.Direct);}
     }
     private async Task LeaveAsync(bool applyUpdate=true)
-    {if(room is not {} current)return;room=null;gainTimer.Stop();pendingGains.Clear();if(mediaPane is {} pane){mediaPane=null;MemberViewport.Children.Remove(pane);pane.Dispose();}NativeMembers.Visibility=Visibility.Visible;screenWindow?.Close();screenWindow=null;await current.DisposeAsync();memberRows.Clear();rosterSignature="";chatFirst=chatLast=0;chatCount=0;displayedChatFailure=null;ChatLog.ItemsSource=null;ChatInput.Clear();RefreshRoom();Lobby_Click(this,new());if(applyUpdate)await updates.AfterLeavingAsync();}
+    {if(room is not {} current)return;room=null;ResetChatComposer();MicSettingsPopup.IsOpen=SpeakerSettingsPopup.IsOpen=MusicSettingsPopup.IsOpen=false;gainTimer.Stop();pendingGains.Clear();if(mediaPane is {} pane){mediaPane=null;MemberViewport.Children.Remove(pane);pane.Dispose();}NativeMembers.Visibility=Visibility.Visible;screenWindow?.Close();screenWindow=null;await current.DisposeAsync();memberRows.Clear();rosterSignature="";chatFirst=chatLast=0;chatCount=0;displayedChatFailure=null;ChatLog.ItemsSource=null;ChatInput.Clear();RefreshRoom();RefreshRoomRail();Lobby_Click(this,new());if(applyUpdate)await updates.AfterLeavingAsync();}
     private async void Leave_Click(object sender,RoutedEventArgs e)=>await LeaveAsync();
     private async Task ApplyAsync(Func<AudioOptions,AudioOptions> change,bool priorityMute=false)
     {if(syncing||room is null)return;try{await room.UpdateOptionsAsync(change,priorityMute);RefreshRoom();}catch(OperationCanceledException){}catch(Exception ex){StatusText.Text=ex.GetBaseException().Message;}}
@@ -283,7 +298,7 @@ public partial class MainWindow : Window
     private void Open_Click(object sender,RoutedEventArgs e)
     {
         if(room?.Connected!=true)return;
-        if(mediaPane?.Ready==true){Current_Click(sender,e);mediaPane.FocusVideoControls();return;}
+        if(mediaPane?.Ready==true){Current_Click(sender,e);mediaPane.FocusVideoControls(ReferenceEquals(sender,CameraTrigger)?"camera":"screen");return;}
         if(screenWindow is null){screenWindow=new ScreenWindow(room,account){Owner=this};screenWindow.Closed+=(_,_)=>screenWindow=null;screenWindow.Show();}
         else screenWindow.Activate();
     }
@@ -291,7 +306,7 @@ public partial class MainWindow : Window
     private bool EnsureAccount(){if(signingIn){StatusText.Text="先完成登录，邀请会保留。";return false;}if(account.User is not null)return true;signingIn=true;try{return new AccountWindow(accountClient:account){Owner=this}.ShowDialog()==true;}finally{signingIn=false;}}
     private async void Account_Click(object sender,RoutedEventArgs e){new AccountWindow(account.User is not null,account){Owner=this}.ShowDialog();if(account.User is null&&room is not null)await LeaveAsync();else if(account.User is not null&&pendingInvite is {} invitation){pendingInvite=null;await JoinTargetAsync(invitation);}}
     private void CloseChoice_Changed(object sender,RoutedEventArgs e){if(CloseToTrayCheck is not null)profile?.Save(profile.Read() with{CloseToTray=CloseToTrayCheck.IsChecked==true});}
-    private static void ToggleStyle(Button button,bool enabled){button.Background=new SolidColorBrush((Color)ColorConverter.ConvertFromString(enabled?"#F5F5F2":"#000000"));button.Foreground=new SolidColorBrush((Color)ColorConverter.ConvertFromString(enabled?"#111111":"#F5F5F2"));button.BorderBrush=new SolidColorBrush((Color)ColorConverter.ConvertFromString(enabled?"#F5F5F2":"#666666"));}
+    private static void ToggleStyle(Button button,bool enabled){button.Background=new SolidColorBrush((Color)ColorConverter.ConvertFromString(enabled?"#233D47":"#28323F"));button.Foreground=new SolidColorBrush((Color)ColorConverter.ConvertFromString(enabled?"#9DDEE5":"#CED8E4"));button.BorderBrush=new SolidColorBrush((Color)ColorConverter.ConvertFromString(enabled?"#608E99":"#475464"));}
     private void Settings_Click(object sender,RoutedEventArgs e)=>OpenDrawer(SettingsPanel);
     private async void CheckConnection_Click(object sender,RoutedEventArgs e)
     {
@@ -312,8 +327,9 @@ public partial class MainWindow : Window
     private void OpenDrawer(FrameworkElement panel){Drawer.Visibility=Visibility.Visible;WindowAppearance.Enter(Drawer);CreatePanel.Visibility=panel==CreatePanel?Visibility.Visible:Visibility.Collapsed;ManagePanel.Visibility=panel==ManagePanel?Visibility.Visible:Visibility.Collapsed;SettingsPanel.Visibility=panel==SettingsPanel?Visibility.Visible:Visibility.Collapsed;}
     private void CloseDrawer()=>Drawer.Visibility=Visibility.Collapsed;
     private void CloseDrawer_Click(object sender,RoutedEventArgs e)=>CloseDrawer();
-    private void Manage_Click(object sender,RoutedEventArgs e){if(room?.Room is {} data){ManageNameBox.Text=data.Name;ManagePublicCheck.IsChecked=data.Public;OpenDrawer(ManagePanel);}}
-    private void SaveManage_Click(object sender,RoutedEventArgs e){if(room is not null){room.Manage(ManageNameBox.Text,ManagePublicCheck.IsChecked==true);CloseDrawer();}}
+    private void Manage_Click(object sender,RoutedEventArgs e){if(room?.Room is {} data){ManageNameBox.Text=data.Name;ManagePublicCheck.IsChecked=data.Public;ManageCoverBox.SelectedValue=data.CoverId??"";OpenDrawer(ManagePanel);}}
+    private void SaveManage_Click(object sender,RoutedEventArgs e){if(room is not null){room.Manage(ManageNameBox.Text,ManagePublicCheck.IsChecked==true,ManageCoverBox.SelectedValue as string);CloseDrawer();}}
+    private void MemberMute_Click(object sender,RoutedEventArgs e){if(sender is Button {DataContext:MemberRow member})member.ToggleMute();}
     private void Kick_Click(object sender,RoutedEventArgs e){if(sender is Button{Tag:string id}&&room is not null){var member=room.Members.FirstOrDefault(m=>m.Id==id);if(MessageBox.Show(this,"将 "+member?.Name+" 移出房间？","移出成员",MessageBoxButton.YesNo)==MessageBoxResult.Yes)room.Kick(id);}}
     private async void Update_Click(object sender,RoutedEventArgs e)=>await updates.UpdateAsync();
     private async void CheckUpdate_Click(object sender,RoutedEventArgs e)=>await updates.CheckAsync();
@@ -325,11 +341,14 @@ public partial class MainWindow : Window
     {
         bool active=room?.SessionActive==true;MicButton.IsEnabled=SpeakerButton.IsEnabled=LeaveButton.IsEnabled=CopyButton.IsEnabled=CurrentRoomButton.IsEnabled=active;
         VideoDock.Visibility=active?Visibility.Visible:Visibility.Collapsed;
-        OpenButton.IsEnabled=BrowserRoomButton.IsEnabled=room?.Connected==true;
-        RoomNavMembers.Visibility=active?Visibility.Visible:Visibility.Collapsed;
+        AudioToolbar.Visibility=active?Visibility.Visible:Visibility.Collapsed;
+        OpenButton.IsEnabled=CameraTrigger.IsEnabled=BrowserRoomButton.IsEnabled=room?.Connected==true;
+        RefreshCurrentCover();
         if(room is null){ConnectionText.Text="还没有加入房间";RoomRailStatus.Text="尚未连接";MicButton.Content="麦克风：关";ToggleStyle(MicButton,false);ManageButton.Visibility=Visibility.Collapsed;return;}
         if(!NicknameBox.IsKeyboardFocusWithin&&room.Name!=NicknameBox.Text)NicknameBox.Text=room.Name;
         mediaPane?.Refresh();var audio=room.Audio;var options=audio.Options;
+        ToggleStyle(MicTrigger,options.Microphone);ToggleStyle(SpeakerTrigger,options.SpeakerGain>0);ToggleStyle(MusicTrigger,options.Sharing);
+        ToggleStyle(OpenButton,nativeScreenActive);ToggleStyle(CameraTrigger,nativeCameraActive);
         ConnectionText.Text=room.Connected?((!options.Microphone||audio.MicrophoneReady)?"已连接":"已连接，麦克风设备待恢复"):"正在重连";
         RoomRailStatus.Text=ConnectionText.Text;RoomRailStatus.Foreground=new SolidColorBrush(room.Connected?Color.FromRgb(128,201,213):Color.FromRgb(221,185,117));
         RefreshChat(room);
@@ -349,6 +368,18 @@ public partial class MainWindow : Window
         var roster=room.Members;string signature=string.Join('|',roster.Select(m=>m.Id+":"+m.Name+":"+m.AvatarUrl))+":"+owner;
         if(signature!=rosterSignature){memberRows.Clear();foreach(var member in roster)memberRows.Add(new(member,member.Id==room.MemberId,owner,ChangeMemberGain));rosterSignature=signature;}
         foreach(var row in memberRows){var member=roster.FirstOrDefault(m=>m.Id==row.Id);if(member is not null)row.Refresh(member.Microphone,member.Music,member.Connected,row.Id==room.MemberId?audio.MicrophonePeak:audio.Mix.PeakFor(row.Id),options.MemberVoice.GetValueOrDefault(row.Id,100),options.MemberMusic.GetValueOrDefault(row.Id,100));}
+    }
+
+    private Uri? currentCover;
+    private void RefreshCurrentCover()
+    {
+        var cover=room?.Room?.Cover;
+        CurrentRoomButton.Content=room?.Room?.Name ?? "当前房间";
+        if(cover==currentCover)return;
+        currentCover=cover;
+        if(cover is null){CurrentRoomButton.ClearValue(BackgroundProperty);CurrentRoomButton.Tag=FindResource("RoomIcon");return;}
+        CurrentRoomButton.Background=new ImageBrush(new System.Windows.Media.Imaging.BitmapImage(cover)){Stretch=Stretch.UniformToFill};
+        CurrentRoomButton.Tag=null;
     }
 }
 

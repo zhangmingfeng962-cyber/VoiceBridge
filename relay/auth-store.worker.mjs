@@ -5,6 +5,7 @@ import {randomBytes,randomInt,createHash,createHmac,scryptSync,timingSafeEqual} 
 import {mkdirSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
 import path from 'node:path';
 import {PNG} from 'pngjs';
+import {defaultAvatar} from './presets.mjs';
 
 const {directory,freeRemaining=0,dailyLimit=180}=workerData;
 mkdirSync(directory,{recursive:true,mode:0o700});mkdirSync(path.join(directory,'avatars'),{recursive:true,mode:0o700});
@@ -26,7 +27,7 @@ const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const email=value=>{const s=typeof value==='string'?value.trim().toLowerCase():'';if(s.length>254||!/^[-.!#$%&'*+/=?^_`{|}~a-z0-9]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}$/.test(s))fail(400,'请输入有效的邮箱地址');return s;};
 const nickname=v=>{const name=typeof v==='string'?v.replace(/[\p{C}]/gu,'').trim().slice(0,20):'';if(!name)fail(400,'请填写昵称');return name;};
-const publicProfile=u=>({id:u.id,nickname:u.nickname,avatarUrl:u.avatar?'/avatars/'+u.avatar+'.png':null,shortId:u.id.slice(0,6)});
+const publicProfile=u=>({id:u.id,nickname:u.nickname,avatarUrl:u.avatar?'/avatars/'+u.avatar+'.png':defaultAvatar(u.id),shortId:u.id.slice(0,6)});
 function limit(key,count,milliseconds){const row=db.prepare('SELECT * FROM limits WHERE key=?').get(key);if(row&&row.until>now()&&row.count>=count)fail(429,'操作较频繁，请稍后再试');db.prepare('INSERT OR REPLACE INTO limits VALUES(?,?,?)').run(key,row?.until>now()?row.until:now()+milliseconds,row?.until>now()?row.count+1:1);}
 function password(value){
   const result=validateNewPassword(value);

@@ -50,21 +50,51 @@ public sealed class RoomCipher(byte[] rootKey, string roomId)
         using var aes = new AesGcm(Derive($"VoiceBridge control v2|{memberId}|{connectionId}"), 16);
         aes.Decrypt(nonce, encrypted.AsSpan(0, plain.Length), encrypted.AsSpan(plain.Length), plain, Encoding.UTF8.GetBytes($"{roomId}|control|{memberId}|{connectionId}|{sequence}")); return JsonDocument.Parse(plain);
     }
-    public object SealChat(string memberId, string id, string text)
+    public const int MaxAttachmentBytes = 25 * 1024 * 1024;
+    public const int AttachmentOverhead = 28;
+
+    private (string Purpose, byte[] Context) ChatContext(string memberId, string id, string? attachmentId) => attachmentId is null
+        ? ("VoiceBridge chat v1", Encoding.UTF8.GetBytes($"{roomId}|chat|{memberId}|{id}"))
+        : ("VoiceBridge attachment metadata v1", Encoding.UTF8.GetBytes($"{roomId}|chat-attachment|{memberId}|{id}|{attachmentId}"));
+
+    public object SealChat(string memberId, string id, string text, string? attachmentId = null)
     {
         byte[] plain = Encoding.UTF8.GetBytes(text), nonce = RandomNumberGenerator.GetBytes(12), encrypted = new byte[plain.Length + 16];
-        using var aes = new AesGcm(Derive("VoiceBridge chat v1"), 16);
-        aes.Encrypt(nonce, plain, encrypted.AsSpan(0, plain.Length), encrypted.AsSpan(plain.Length), Encoding.UTF8.GetBytes($"{roomId}|chat|{memberId}|{id}"));
-        return new { type = "chat:send", id, iv = Convert.ToBase64String(nonce), data = Convert.ToBase64String(encrypted) };
+        var (purpose, context) = ChatContext(memberId, id, attachmentId);
+        using var aes = new AesGcm(Derive(purpose), 16);
+        aes.Encrypt(nonce, plain, encrypted.AsSpan(0, plain.Length), encrypted.AsSpan(plain.Length), context);
+        string iv = Convert.ToBase64String(nonce), data = Convert.ToBase64String(encrypted);
+        return attachmentId is null ? new { type = "chat:send", id, iv, data } : new { type = "chat:send", id, iv, data, attachmentId };
     }
-    public string OpenChat(string memberId, string id, string iv, string data)
+    public string OpenChat(string memberId, string id, string iv, string data, string? attachmentId = null)
     {
         byte[] nonce = Convert.FromBase64String(iv), encrypted = Convert.FromBase64String(data);
         if (nonce.Length != 12 || encrypted.Length is < 17 or > 2016) throw new InvalidDataException("Invalid chat packet.");
         byte[] plain = new byte[encrypted.Length - 16];
-        using var aes = new AesGcm(Derive("VoiceBridge chat v1"), 16);
-        aes.Decrypt(nonce, encrypted.AsSpan(0, plain.Length), encrypted.AsSpan(plain.Length), plain, Encoding.UTF8.GetBytes($"{roomId}|chat|{memberId}|{id}"));
+        var (purpose, context) = ChatContext(memberId, id, attachmentId);
+        using var aes = new AesGcm(Derive(purpose), 16);
+        aes.Decrypt(nonce, encrypted.AsSpan(0, plain.Length), encrypted.AsSpan(plain.Length), plain, context);
         return new UTF8Encoding(false, true).GetString(plain);
+    }
+
+    public byte[] EncryptAttachment(string id, ReadOnlySpan<byte> data)
+    {
+        if (!IsHex(id, 32) || data.Length is < 1 or > MaxAttachmentBytes) throw new InvalidDataException("附件大小或编号无效");
+        byte[] packet = new byte[data.Length + AttachmentOverhead];
+        RandomNumberGenerator.Fill(packet.AsSpan(0, 12));
+        using var aes = new AesGcm(Derive("VoiceBridge room attachment v1"), 16);
+        aes.Encrypt(packet.AsSpan(0, 12), data, packet.AsSpan(12, data.Length), packet.AsSpan(12 + data.Length), Encoding.UTF8.GetBytes($"{roomId}|attachment|{id}"));
+        return packet;
+    }
+
+    public byte[] DecryptAttachment(string id, ReadOnlySpan<byte> packet)
+    {
+        if (!IsHex(id, 32) || packet.Length <= AttachmentOverhead || packet.Length > MaxAttachmentBytes + AttachmentOverhead)
+            throw new InvalidDataException("附件数据大小或编号无效");
+        byte[] data = new byte[packet.Length - AttachmentOverhead];
+        using var aes = new AesGcm(Derive("VoiceBridge room attachment v1"), 16);
+        aes.Decrypt(packet[..12], packet.Slice(12, data.Length), packet[^16..], data, Encoding.UTF8.GetBytes($"{roomId}|attachment|{id}"));
+        return data;
     }
     public static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 }

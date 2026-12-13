@@ -24,7 +24,7 @@ test('Beta download links remain on the isolated preview origin',async()=>{
     publishKeyHash:createHash('sha256').update('test').digest('hex'),authOptions:{directory,previewInviteHash:'b'.repeat(64)}});
   try{
     const {release}=await (await fetch(service.url+'/health')).json();
-    assert.equal(release,'0.17.0-beta.1');
+    assert.equal(release,'0.18.0-beta.1');
     const installer='/downloads/VoiceBridgeSetup.exe';
     for(const route of ['/','/lobby','/room/'+'a'.repeat(32)]){
       const page=await (await fetch(service.url+route)).text();

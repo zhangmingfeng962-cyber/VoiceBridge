@@ -5,6 +5,39 @@ import {startServer} from './test-server.mjs';
 import {createAuth} from '../auth.mjs';
 import {RoomCrypto} from '../web/crypto.js';
 const password='一起听歌 一起开黑 secure-2026',master='1'.repeat(64),publishKeyHash=createHash('sha256').update(master).digest('hex');
+test('attached controllers and room members share encrypted attachments while outsiders and legacy clients are isolated',async()=>{
+ const f=await fixture();try{
+  const author=await f.register('attachment-owner@example.com','发布文件'),other=await f.register('attachment-member@example.com','在房间'),outsider=await f.register('attachment-outsider@example.com','其他房间');
+  const {data:room}=await f.call('/api/rooms',{name:'文件验收',coverId:'r3'},author.token);
+  const native=await f.join(room,author,{role:'desktop',hostToken:room.writeToken,nativeControls:true,chatVersion:2});
+  const controller=await f.join(room,author,{role:'controller',memberId:native.id,controlToken:native.controlToken,chatVersion:2});
+  const reader=await f.join(room,other,{chatVersion:2});
+  assert.equal(controller.id,native.id);assert.equal(f.service.peers.size,2);
+  assert.equal((await reader.next(m=>m.type==='room')).coverId,'r3');
+  const id='e'.repeat(32),cipher=new RoomCrypto(room.id,'a'.repeat(64)),plaintext=new TextEncoder().encode('这是测试文件。');
+  const endpoint=f.service.url+'/api/rooms/'+room.id+'/attachments/'+id;
+  const headers=token=>({Authorization:'Bearer '+token});
+  const bytes=await cipher.encryptAttachment(id,plaintext);
+  assert.equal((await fetch(endpoint,{headers:headers(outsider.token)})).status,403);
+  assert.equal((await fetch(endpoint,{headers:headers(other.token)})).status,404);
+  assert.equal((await fetch(endpoint,{method:'PUT',headers:headers(author.token),body:bytes})).status,201);
+  assert.equal((await fetch(endpoint,{headers:headers(other.token)})).status,404);
+  const packet=await cipher.sealChat(controller.id,id,JSON.stringify({name:'test.txt',size:plaintext.length,image:false}),id);
+  controller.socket.send(JSON.stringify(packet));
+  const notice=await reader.next(m=>m.type==='chat:message'&&m.attachmentId===id);
+  assert.equal((await native.next(m=>m.type==='chat:message'&&m.id===id)).sequence,notice.sequence);
+  assert.equal(JSON.parse(await cipher.openChat(notice)).name,'test.txt');
+  const downloaded=await fetch(endpoint,{headers:headers(other.token)});
+  assert.equal(downloaded.status,200);
+  assert.deepEqual(new Uint8Array(await cipher.decryptAttachment(id,await downloaded.arrayBuffer())),plaintext);
+  const left=once(reader.socket,'close');reader.socket.send('{"type":"leave"}');await left;
+  assert.equal((await fetch(endpoint,{headers:headers(other.token)})).status,403);
+  const legacy=await f.join(room,other,{chatVersion:1});
+  legacy.socket.send('{"type":"chat:sync","after":0}');
+  controller.socket.send(JSON.stringify(await cipher.sealChat(controller.id,'d'.repeat(32),'文字照常可见')));
+  assert.equal(await cipher.openChat(await legacy.next(m=>m.type==='chat:message')),'文字照常可见');
+ }finally{await f.close();}
+});
 async function fixture(options={}){
  const directory=await mkdtemp(path.join(os.tmpdir(),'vb-auth-')),mail=[],clients=[];
  const service=await startServer({port:0,host:'127.0.0.1',publicRooms:true,publishKeyHash,authRequired:true,authOptions:{directory,freeRemaining:20,sendMail:async value=>mail.push(value),...options}});
@@ -43,6 +76,57 @@ test('creation retries return one room and rate limits identify the account',asy
   const limited=await create(first);assert.equal(limited.data.code,'create_rate_limited');assert.ok(Number(limited.headers.get('retry-after'))>0);
   const other=await create(second,retry);assert.equal(other.status,201);assert.notEqual(other.data.id,created[0].data.id);
   assert.equal((await create(first,retry)).data.id,created[0].data.id);
+ }finally{await f.close();}
+});
+
+test('a full service can replace only the creating account’s unused reservation',async()=>{
+ const f=await fixture();
+ try{
+  const owner=await f.register(),other=await f.register('other-quota@example.com','其他账号');
+  const create=(identity,key,name)=>f.call('/api/rooms',{name},identity.token,'POST',{'Idempotency-Key':key.repeat(32)});
+  const disconnect=async member=>{
+   const closed=once(f.service.peers.get(member.id).socket,'close');
+   member.socket.close(1001);await closed;
+  };
+  const occupied=[];
+  for(const key of ['a','b','c']){
+   const result=await create(other,key,'正在使用');
+   assert.equal(result.status,201);
+   occupied.push(await f.join(result.data,other));
+  }
+  const pending=await create(owner,'d','未进入的房间');
+  assert.equal(pending.status,201);
+  assert.equal((await create(owner,'d','未进入的房间')).data.id,pending.data.id);
+  assert.equal((await create(other,'e','没有空余房间')).data.code,'room_capacity');
+
+  const replacement=await create(owner,'f','替换建房');
+  assert.equal(replacement.status,201);
+  assert.equal(f.service.rooms.has(pending.data.id),false);
+  assert.equal((await create(owner,'d','未进入的房间')).status,410);
+  const host=await f.join(replacement.data,owner,{hostToken:replacement.data.writeToken});
+  assert.equal((await create(owner,'1','当前房间仍在线')).data.code,'room_capacity');
+  const guest=await f.join(replacement.data,other);
+  await disconnect(guest);
+  await disconnect(host);
+  assert.equal((await create(owner,'2','还有其他成员正在重连')).data.code,'room_capacity');
+  assert.equal(f.service.peers.has(host.id),true);
+
+  const resumed=await f.join(replacement.data,other,{resume:{memberId:guest.id,token:guest.resumeToken}});
+  assert.equal(resumed.id,guest.id);
+  const left=once(f.service.peers.get(resumed.id).socket,'close');
+  resumed.socket.send('{"type":"leave"}');
+  await left;
+  const next=await create(owner,'3','独自离开后再建房');
+  assert.equal(next.status,201);
+  assert.equal(f.service.rooms.has(replacement.data.id),true);
+  assert.equal(f.service.peers.has(host.id),false);
+  assert.ok(occupied.every(member=>member.socket.readyState===WebSocket.OPEN));
+
+  const member=await f.join(next.data,owner);
+  const finished=once(f.service.peers.get(member.id).socket,'close');
+  member.socket.send('{"type":"leave"}');
+  await finished;
+  assert.ok((await f.join(replacement.data,owner)).id);
  }finally{await f.close();}
 });
 
@@ -209,7 +293,7 @@ test('preview requires a registration invitation and exposes its own scheme and 
  };
  try{
   const health=await (await fetch(service.url+'/health')).json();
-  assert.match(health.release,/^\d+\.\d+\.\d+-beta\.[1-9]\d*$/);assert.equal(health.roomLimit,1);
+  assert.match(health.release,/^\d+\.\d+\.\d+-beta\.[1-9]\d*$/);assert.equal(health.roomLimit,2);
   const lobby=await (await fetch(service.url+'/lobby')).text();
   assert.match(lobby,/data-scheme="voicebridge-preview"/);
   assert.ok(lobby.includes('data-version="'+health.release+'"'));
@@ -219,7 +303,10 @@ test('preview requires a registration invitation and exposes its own scheme and 
   assert.equal((await post('/api/auth/code',{address,purpose,previewInvite:invite}))[0],200);
   const [,grant]=await post('/api/auth/verify',{address,purpose,code:mail[0].code});
   const [,login]=await post('/api/auth/register',{verificationToken:grant.verificationToken,password,nickname:'测试用户'});
-  assert.equal((await post('/api/rooms',{name:'唯一测试房'},login.token))[0],201);
-  assert.equal((await post('/api/rooms',{name:'超过额度'},login.token))[0],429);
+  const [firstStatus,first]=await post('/api/rooms',{name:'测试房一'},login.token);
+  const [secondStatus,second]=await post('/api/rooms',{name:'测试房二'},login.token);
+  assert.equal(firstStatus,201);assert.equal(secondStatus,201);
+  assert.notEqual(first.id,second.id);
+  assert.equal(service.rooms.size,2);
  }finally{await service.stop();await rm(dir,{recursive:true,force:true});}
 });

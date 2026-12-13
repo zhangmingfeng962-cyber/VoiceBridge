@@ -4,9 +4,10 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using VoiceBridge.Core;
 namespace VoiceBridge.App.Room;
-public sealed record LobbyRoom(string Id, string Name, string OwnerName, int Count, int Capacity, bool Public, string? OwnerId, bool? CanJoin = null)
+public sealed record LobbyRoom(string Id, string Name, string OwnerName, int Count, int Capacity, bool Public, string? OwnerId, bool? CanJoin = null, string? CoverId = null)
 {
     public bool IsFull => CanJoin == false || Count >= Capacity;
+    public Uri? Cover => RoomPresets.Covers.FirstOrDefault(cover => cover.Id == CoverId)?.Source;
 }
 public sealed record RoomMember(string Id, string Name, bool Desktop, bool Connected, bool Microphone, bool Music, string Source, string? UserId=null, string? AvatarUrl=null, string? ShortId=null);
 public static class LobbyClient

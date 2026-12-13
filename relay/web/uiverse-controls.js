@@ -46,8 +46,8 @@ function slideTrack(){
 }
 
 const entryViews=new WeakMap();
-// From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/soft-octopus-29
-// MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
+// Motion reference from Uiverse.io by gharsh11032000 - https://uiverse.io/gharsh11032000/loud-chicken-53/
+// MIT License, Copyright (c) 2026 gharsh11032000 (Harsh Gupta)
 export function decorateRoomEntry(button,text){
   let view=entryViews.get(button);
   if(!view){
@@ -55,8 +55,8 @@ export function decorateRoomEntry(button,text){
     entryViews.set(button,view);
     button.classList.add('vb-enter');
     const glyph=decorative(span('vb-entry-glyph'));
-    glyph.append(span('vb-entry-bar'),span('vb-entry-bar'),span('vb-entry-bar'));
-    button.replaceChildren(glyph,view.caption);
+    glyph.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>';
+    button.replaceChildren(view.caption,glyph);
   }
   if(text!==undefined)view.title=text;
   view.caption.textContent=button.getAttribute('aria-busy')==='true'?'正在加入…':view.title;
@@ -69,10 +69,13 @@ export function setRoomEntryBusy(button,busy){
 }
 
 function decorateDownload(link){
-  const tooltip=decorative(span('vb-download-tip','下载 Windows 版'));
+  const glyph=decorative(span('vb-download-icon'));
+  glyph.append(icon('download','vb-download-arrow'),span('vb-download-tray'));
+  const label=span('vb-download-label','下载');
+  label.append(span('vb-download-platform',' Windows 安装版'));
   link.classList.add('vb-download');
   link.setAttribute('aria-label','下载 Windows 安装版');
-  link.replaceChildren(icon('download','vb-download-arrow'),decorative(span('vb-download-tray')),tooltip);
+  link.replaceChildren(glyph,label);
 }
 
 function decorateLogin(link){

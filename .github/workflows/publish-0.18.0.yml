@@ -1,0 +1,179 @@
+name: Publish approved VoiceBridge 0.18.0
+
+on:
+  push:
+    branches: [voicebridge-0.18.0-release]
+    paths: ['deployment/reviewed-0.18.0/payload.json']
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  relay:
+    if: github.repository == 'zhangmingfeng962-cyber/VoiceBridge'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.3'
+      - run: npm ci --ignore-scripts && npm test
+        working-directory: relay
+
+  release:
+    if: github.repository == 'zhangmingfeng962-cyber/VoiceBridge' && github.ref == 'refs/heads/voicebridge-0.18.0-release'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: write
+    env:
+      REVIEWED_PREVIEW: 'b8aa23da608a24f601b59e40843e8f841c9490a1'
+      APPROVED_PAYLOAD: 'd7052c3b2fcde0f2a94e0731e6ea419e15b0a06be6b568dd5bb18207248697a4'
+      BASE_RUN: '49003280073'
+      BASE_COMMIT: 'b2266f098b3e49985ee841412909b9ecd3386304'
+      BASE_SHA256: 'e16dddb12c681c155e869550beba7e5d90470a1f5e07dfb75fbcf83f4ce3f71f'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.403'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.3'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the approved sources and dependency artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $source=(git rev-parse 'HEAD^').Trim()
+          git fetch --no-tags --depth 1 origin $env:REVIEWED_PREVIEW
+          git diff --exit-code $env:REVIEWED_PREVIEW $source -- src relay
+          $run=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BASE_RUN" | ConvertFrom-Json
+          if($run.head_sha -cne $env:BASE_COMMIT -or $run.conclusion -cne 'success'){throw 'Unexpected prior Windows artifact'}
+          "APP_SOURCE_COMMIT=$source" >> $env:GITHUB_ENV
+      - uses: actions/download-artifact@v4
+        with:
+          name: VoiceBridge-0.18.0-reviewed-payload
+          path: artifacts/reviewed
+          run-id: 49003280073
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Match all files from the tested Beta.2 application
+        run: python scripts/Apply-Reviewed0180.py deployment/reviewed-0.18.0 artifacts/reviewed
+      - name: Verify and package the Windows release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          dotnet test VoiceBridge.sln -c Release --nologo
+          New-Item -ItemType Directory -Force artifacts/installer,artifacts/source | Out-Null
+          $base='VoiceBridge.Desktop-0.17.0-win-x64-full.nupkg'
+          gh release download v0.17.0 --pattern $base --dir artifacts/installer --repo $env:GITHUB_REPOSITORY
+          if((Get-FileHash "artifacts/installer/$base" -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:BASE_SHA256){throw 'Stable delta base differs'}
+          & scripts/Build-Installer.ps1 -Channel Stable -Version '0.18.0' -Notes docs/RELEASE-NOTES-0.18.0.md -PayloadDirectory artifacts/reviewed -ApprovedPayloadSha256 $env:APPROVED_PAYLOAD
+          $sourcePaths=@('.gitattributes','.gitignore','.github','CHANGELOG.md','Directory.Build.props','global.json','LICENSE','README.md','VoiceBridge.sln','branding','docs','relay','scripts','src','tests','third-party')
+          git archive --format=zip --prefix=VoiceBridge/ --output=artifacts/source/VoiceBridge-v0.18.0-source.zip $env:APP_SOURCE_COMMIT -- @sourcePaths
+          Push-Location relay
+          npm ci --ignore-scripts
+          Pop-Location
+          node scripts/Build-OfflineRelay.mjs artifacts/offline-relay
+      - name: Verify the delta reconstructs the stable application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $out='artifacts/installer'
+          $full="$out/VoiceBridge.Desktop-0.18.0-win-x64-full.nupkg"
+          $delta="$out/VoiceBridge.Desktop-0.18.0-win-x64-delta.nupkg"
+          $base="$out/VoiceBridge.Desktop-0.17.0-win-x64-full.nupkg"
+          $patched='artifacts/reconstructed-0.18.0.nupkg'
+          & artifacts/tools/vpk.exe delta patch --base $base --patch $delta --output $patched
+          $compare=@'
+          import hashlib
+          import json
+          import sys
+          import zipfile
+
+          def application(file):
+              with zipfile.ZipFile(file) as archive:
+                  return {
+                      name: hashlib.sha256(archive.read(name)).hexdigest()
+                      for name in archive.namelist()
+                      if name.startswith("lib/app/") and not name.endswith("/")
+                  }
+
+          expected = application(sys.argv[1])
+          if not expected or application(sys.argv[2]) != expected:
+              raise SystemExit("Reconstructed delta differs from the full application")
+          print(json.dumps({"deltaMatchesFull": True, "applicationFiles": len(expected)}))
+          '@
+          $compare | python - $full $patched | Set-Content -Encoding utf8NoBOM "$out/delta-verification.json"
+      - name: Verify a fresh stable installation matches the reviewed files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $installer=(Resolve-Path 'artifacts/installer/VoiceBridge.Desktop-win-x64-Setup.exe').Path
+          $appRoot=Join-Path $env:LOCALAPPDATA 'VoiceBridge.Desktop'
+          if(Test-Path -LiteralPath $appRoot){throw 'The clean installer check requires an empty application directory'}
+          $log=Join-Path $PWD 'artifacts/installer/install-smoke.log'
+          $install=Start-Process -FilePath $installer -ArgumentList @('--silent','--log',$log) -PassThru -WindowStyle Hidden
+          if(!$install.WaitForExit(120000) -or $install.ExitCode -ne 0){throw 'Stable installation failed'}
+          $current=Join-Path $appRoot 'current'
+          if(Test-Path (Join-Path $current 'voicebridge-preview.channel')){throw 'Unexpected Preview channel marker in Stable'}
+          $reviewed=(Resolve-Path artifacts/reviewed).Path
+          $packagingOmissions=@('createdump.exe','VoiceBridge.Core.pdb','VoiceBridge.pdb')
+          $matched=0
+          foreach($file in Get-ChildItem -LiteralPath $reviewed -File -Recurse){
+            $relative=[IO.Path]::GetRelativePath($reviewed,$file.FullName)
+            $installed=Join-Path $current $relative
+            if(!(Test-Path -LiteralPath $installed -PathType Leaf) -and $packagingOmissions -ccontains $relative){continue}
+            if(!(Test-Path -LiteralPath $installed -PathType Leaf) -or (Get-FileHash -LiteralPath $installed).Hash -cne (Get-FileHash -LiteralPath $file.FullName).Hash){throw "Installed file differs from approved Beta $relative"}
+            $matched++
+          }
+          $report=Join-Path $PWD 'artifacts/installer/installed-self-test.json'
+          $child=Start-Process -FilePath (Join-Path $current 'VoiceBridge.exe') -ArgumentList @('--self-test',$report) -PassThru -WindowStyle Hidden
+          if(!$child.WaitForExit(30000) -or $child.ExitCode -ne 0){throw 'Installed synthetic audio test failed'}
+          $result=Get-Content $report -Raw | ConvertFrom-Json
+          if(!$result.NoiseOutputFinite -or $result.MicrophoneOpened -or $result.ProcessCaptureOpened){throw 'Unexpected audio test result'}
+          [ordered]@{passed=$true;version='0.18.0';approvedBeta='0.18.0-beta.2';sourceCommit=$env:APP_SOURCE_COMMIT;previewSource=$env:REVIEWED_PREVIEW;payloadSha256=$env:APPROVED_PAYLOAD;reviewedFilesMatched=$matched;runtime='10.0.14';syntheticOnly=$true} |
+            ConvertTo-Json | Set-Content -Encoding utf8NoBOM artifacts/installer/install-smoke.json
+      - name: Prepare the GitHub draft and stage assets for the production site
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $out='artifacts/installer'
+          $setup=Join-Path $out 'VoiceBridgeSetup.exe'
+          Copy-Item -LiteralPath (Join-Path $out 'VoiceBridge.Desktop-win-x64-Setup.exe') -Destination $setup
+          $files=@($setup,'artifacts/source/VoiceBridge-v0.18.0-source.zip',"$out/VoiceBridge.Desktop-0.18.0-win-x64-full.nupkg","$out/VoiceBridge.Desktop-0.18.0-win-x64-delta.nupkg","$out/releases.win-x64.json","$out/build-manifest.json","$out/install-smoke.json","$out/delta-verification.json")
+          gh release create v0.18.0 @files --repo $env:GITHUB_REPOSITORY --target $env:APP_SOURCE_COMMIT --title 'VoiceBridge 0.18.0' --notes-file docs/RELEASE-NOTES-0.18.0.md --draft --latest=false
+          python scripts/Stage-Stable0180.py
+
+  publish:
+    if: github.repository == 'zhangmingfeng962-cyber/VoiceBridge' && github.ref == 'refs/heads/voicebridge-0.18.0-release'
+    needs: [relay, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: voicebridge-0.18.0-release
+      - name: Publish the draft after the exact signed build is live on the official site
+        run: python scripts/Publish-Verified0180.py

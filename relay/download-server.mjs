@@ -1,12 +1,9 @@
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import {pathToFileURL} from 'node:url';
-export function transferRate(metrics,now=Date.now()){
- if(!metrics||now-metrics.at>5000)return 131072;
- const available=Math.max(0,10000000-1000000-Math.max(0,metrics.audioBits||0)-Math.max(0,metrics.screenBits||0));
- return Math.max(32768,Math.min(1048576,Math.floor(available/8)));
-}
-export async function startDownloads({port=3101,host='127.0.0.1',downloadRoot='/opt/voicebridge/downloads',updateRoot='/opt/voicebridge/updates',metricsFile='/run/voicebridge/traffic.json',fixedRate}={}){
- let metrics=null,tokens=0,previous=Date.now(),next=0,closing=false;const jobs=[];
- const refresh=setInterval(async()=>{try{metrics=JSON.parse(await fs.readFile(metricsFile,'utf8'));}catch{metrics=null;}},500);refresh.unref();
+import {TransferBudget} from './transfer-budget.mjs';
+export {transferRate} from './transfer-budget.mjs';
+export async function startDownloads({port=3101,host='127.0.0.1',downloadRoot='/opt/voicebridge/downloads',updateRoot='/opt/voicebridge/updates',metricsFile='/run/voicebridge/traffic.json',fixedRate,budget}={}){
+ let next=0,closing=false;const jobs=[],pool=budget??new TransferBudget(fixedRate);
+ const refresh=!budget&&setInterval(async()=>{try{pool.traffic=JSON.parse(await fs.readFile(metricsFile,'utf8'));}catch{pool.traffic=null;}},500);refresh?.unref?.();
  const server=http.createServer(async(req,res)=>{
   try{
    if(!['GET','HEAD'].includes(req.method)){res.writeHead(405);res.end();return;}
@@ -32,12 +29,11 @@ export async function startDownloads({port=3101,host='127.0.0.1',downloadRoot='/
   }catch(error){if(!res.headersSent)res.writeHead(error.code==='ENOENT'?404:500);res.end();}
  });
  const pump=setInterval(async()=>{
-  const now=Date.now(),rate=fixedRate??transferRate(metrics,now);tokens=Math.min(rate/4,tokens+rate*(now-previous)/1000);previous=now;
   for(let i=jobs.length-1;i>=0;i--)if(jobs[i].closed&&!jobs[i].busy)jobs.splice(i,1);
-  if(!jobs.length||tokens<4096||closing)return;
-  for(let count=0;count<jobs.length&&tokens>=4096;count++){
+  if(!jobs.length||closing)return;
+  for(let count=0;count<jobs.length;count++){
    const job=jobs[next++%jobs.length];if(job.busy||job.closed||job.res.writableNeedDrain)continue;
-   const size=Math.min(32768,Math.floor(tokens),job.end-job.position+1);if(size<=0)continue;tokens-=size;job.busy=true;
+   const size=pool.take(Math.min(32768,job.end-job.position+1));if(!size)continue;job.busy=true;
    try{const buffer=Buffer.allocUnsafe(size),read=await job.handle.read(buffer,0,size,job.position);job.position+=read.bytesRead;if(!job.closed)job.res.write(buffer.subarray(0,read.bytesRead));if(!read.bytesRead||job.position>job.end){job.closed=true;job.res.end();await job.handle.close();}}
    catch{job.closed=true;job.res.destroy();await job.handle.close().catch(()=>{});}finally{job.busy=false;if(job.closed)await job.handle.close().catch(()=>{});}
   }

@@ -19,6 +19,8 @@ internal sealed class RoomMediaPane : Grid, IDisposable
     private string attachedMember = "";
     public bool Ready { get; private set; }
     public event Action<bool>? AvailabilityChanged;
+    public event Action? ProfileRequested;
+    public event Action<bool,bool>? CaptureChanged;
 
     public RoomMediaPane(RoomClient room, AccountClient account)
     {
@@ -79,6 +81,11 @@ internal sealed class RoomMediaPane : Grid, IDisposable
                         case "refreshAttachment": await SendAttachmentAsync(); break;
                         case "mediaReady": SetAvailable(true); SendMembers(); break;
                         case "mediaUnavailable": SetAvailable(false); break;
+                        case "openProfile": ProfileRequested?.Invoke(); break;
+                        case "mediaState":
+                            CaptureChanged?.Invoke(message.TryGetProperty("screen",out var screen)&&screen.ValueKind==JsonValueKind.True,
+                                message.TryGetProperty("camera",out var camera)&&camera.ValueKind==JsonValueKind.True);
+                            break;
                         case "memberGains" when message.TryGetProperty("gains", out var gains):
                             await room.ChangeMemberGainsAsync(gains);
                             break;
@@ -131,7 +138,7 @@ internal sealed class RoomMediaPane : Grid, IDisposable
         if (Ready) SendMembers();
     }
 
-    public void FocusVideoControls() => Post(new { type = "showScreen" });
+    public void FocusVideoControls(string panel) => Post(new { type = "showScreen", panel });
 
     private void SendMembers()
     {
@@ -148,7 +155,7 @@ internal sealed class RoomMediaPane : Grid, IDisposable
         catch (InvalidOperationException) { SetAvailable(false); }
     }
 
-    private void SetAvailable(bool value) { Ready = value; AvailabilityChanged?.Invoke(value); }
+    private void SetAvailable(bool value) { Ready = value; AvailabilityChanged?.Invoke(value); if(!value)CaptureChanged?.Invoke(false,false); }
     public void Dispose()
     {
         if (disposed) return;

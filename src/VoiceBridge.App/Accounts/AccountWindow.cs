@@ -10,6 +10,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using VoiceBridge.Core;
+using VoiceBridge.App.Room;
 namespace VoiceBridge.App.Accounts;
 
 public sealed class AccountWindow:Window
@@ -71,7 +72,7 @@ public sealed class AccountWindow:Window
   else email.ClearValue(StyleProperty);
   password.SetLoginAppearance(login,login?(Style)FindResource("VbLoginText"):null);
   if(mode=="profile"){
-   AddAvatarPreview();Label("昵称");fields.Children.Add(nickname);Button("选择头像",ChooseAvatarAsync);Button("保存资料",async()=>{await account.UpdateProfileAsync(nickname.Text);if(avatar is not null)await account.UploadAvatarAsync(avatar);notice.Text="资料已保存。";},true);
+   AddAvatarPreview();Label("昵称");fields.Children.Add(nickname);Button("选择默认头像",ChoosePresetAsync);Button("上传头像",ChooseAvatarAsync);Button("保存资料",async()=>{await account.UpdateProfileAsync(nickname.Text);if(avatar is not null)await account.UploadAvatarAsync(avatar);notice.Text="资料已保存。";},true);
    Label("修改密码：当前密码");PasswordHint();fields.Children.Add(oldPassword);Label("新密码");fields.Children.Add(password);Label("再次输入新密码");fields.Children.Add(again);Button("保存新密码",async()=>{ValidatePassword();await account.RequestAsync("/api/auth/password",new{currentPassword=oldPassword.Value,newPassword=password.Value});oldPassword.Value=password.Value=again.Value="";notice.Text="密码已更新，其他设备需要重新登录。";});
    Button("退出登录",async()=>{await account.LogoutAsync();DialogResult=false;Close();});
   }else if(step=="email"){
@@ -129,6 +130,28 @@ public sealed class AccountWindow:Window
   if(length is <6 or >128)throw new InvalidOperationException("密码需要 6–128 个字符。");
   if(!(letters&&digits||letters&&symbols||digits&&symbols))throw new InvalidOperationException("密码至少包含字母、数字、符号中的两类。");
   if(password.Value!=again.Value)throw new InvalidOperationException("两次输入的密码不一致。");
+ }
+ private Task ChoosePresetAsync()
+ {
+  var panel=new WrapPanel{Margin=new Thickness(12)};
+  var dialog=new Window{Owner=this,Title="选择默认头像",Width=390,Height=420,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=new SolidColorBrush(Color.FromRgb(24,30,40)),Content=new ScrollViewer{Content=panel}};
+  Preset? picked=null;
+  foreach(var preset in RoomPresets.Avatars)
+  {
+   var image=new Image{Source=new BitmapImage(preset.Source!),Width=66,Height=66,Stretch=Stretch.UniformToFill};
+   var item=new Button{Content=image,Padding=new Thickness(3),Margin=new Thickness(4),ToolTip=preset.Name};
+   System.Windows.Automation.AutomationProperties.SetName(item,preset.Name);
+   item.Click+=(_,_)=>{picked=preset;dialog.DialogResult=true;};
+   panel.Children.Add(item);
+  }
+  if(dialog.ShowDialog()==true&&picked?.Source is {} source)
+  {
+   using var resource=Application.GetResourceStream(source)?.Stream??throw new InvalidOperationException("默认头像资源无法打开");
+   using var memory=new MemoryStream();resource.CopyTo(memory);avatar=memory.ToArray();
+   if(preview is not null){preview.Source=new BitmapImage(source);preview.Visibility=Visibility.Visible;}
+   notice.Text="头像已选择，保存后同步。";
+  }
+  return Task.CompletedTask;
  }
  private Task ChooseAvatarAsync(){var dialog=new OpenFileDialog{Title="选择头像",Filter="图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp"};if(dialog.ShowDialog(this)!=true)return Task.CompletedTask;if(new FileInfo(dialog.FileName).Length>8*1024*1024)throw new InvalidOperationException("请选择小于 8MB 的图片");var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.DecodePixelWidth=1024;image.UriSource=new Uri(dialog.FileName);image.EndInit();image.Freeze();int side=Math.Min(image.PixelWidth,image.PixelHeight);var cropped=new CroppedBitmap(image,new Int32Rect((image.PixelWidth-side)/2,(image.PixelHeight-side)/2,side,side));var scaled=new TransformedBitmap(cropped,new ScaleTransform(256d/side,256d/side));var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(scaled));using var output=new MemoryStream();encoder.Save(output);avatar=output.ToArray();if(preview is not null){using var memory=new MemoryStream(avatar);var loaded=new BitmapImage();loaded.BeginInit();loaded.CacheOption=BitmapCacheOption.OnLoad;loaded.StreamSource=memory;loaded.EndInit();preview.Source=loaded;preview.Visibility=Visibility.Visible;}notice.Text="头像已选择，将在保存时上传。";return Task.CompletedTask;}
 }

@@ -10,7 +10,7 @@ const hex=(value,n)=>typeof value==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').te
 if(process.platform!=='linux'||process.getuid?.()!==0||!hex(commit,40)||!hex(manifestHash,64)||
    !hex(inviteHash,64)||typeof feedSignature!=='string'||!/^[A-Za-z0-9+/=]{80,180}$/.test(feedSignature))
   throw Error('Use the verified preview deployment parameters on the existing ECS');
-const host='preview.voicebridge-room.cn',origin='https://'+host,publicIp='121.196.145.43',version='0.17.0-beta.1';
+const host='preview.voicebridge-room.cn',origin='https://'+host,publicIp='121.196.145.43',version='0.18.0-beta.1';
 const api='https://api.github.com/repos/zhangmingfeng962-cyber/VoiceBridge/';
 const node='/opt/voicebridge/runtime/node-v22.23.3-linux-x64/bin/node';
 const cache='/var/lib/voicebridge-preview-transfer',base='/opt/voicebridge-preview',accounts='/var/lib/voicebridge-preview/accounts';
@@ -126,8 +126,12 @@ const unitConfig=[
 ].join('\n');
 await fs.writeFile(relay+'/preview-launcher.mjs',[
  "import {startServer} from './server.mjs';",
- "const active=await startServer({host:'127.0.0.1'});",
- "for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>void active.stop().then(()=>process.exit()));"
+ "import {startDownloads} from './download-server.mjs';",
+ "import {TransferBudget} from './transfer-budget.mjs';",
+ "const budget=new TransferBudget();",
+ "const active=await startServer({host:'127.0.0.1',budget});",
+ "const downloads=await startDownloads({port:3104,downloadRoot:"+JSON.stringify(pub+'/downloads')+",updateRoot:"+JSON.stringify(pub+'/updates')+",budget});",
+ "for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>void Promise.all([active.stop(),downloads.stop()]).then(()=>process.exit()));"
 ].join('\n'),{mode:0o644});
 
 const conf='/etc/voicebridge-preview/nginx.conf',acme='/var/www/voicebridge-preview-acme';
@@ -207,13 +211,16 @@ try{
     try{health=await(await fetch('http://127.0.0.1:3103/health')).json();if(health.ready)break;}catch{}
     await new Promise(res=>setTimeout(res,400));
   }
-  if(health?.release!==version||health.channel!=='preview'||health.roomLimit!==1)throw Error('Preview is not ready');
+  if(health?.release!==version||health.channel!=='preview'||health.roomLimit!==2||health.maxAttachmentBytes!==25*1024*1024)throw Error('Preview is not ready');
+  const downloadHealth=await fetch('http://127.0.0.1:3104/updates/'+feedName,{method:'HEAD'});
+  if(!downloadHealth.ok)throw Error('Preview download queue is not ready');
   const tlsConfig=['limit_conn_zone $server_name zone=vb_beta_downloads:1m;','server {','  listen 443 ssl;',
     '  server_name '+host+';','  ssl_certificate '+cert+'/fullchain.pem;','  ssl_certificate_key '+cert+'/privkey.pem;',
     '  ssl_protocols TLSv1.2 TLSv1.3;',
     '  if ($host != '+host+') { return 444; }',
     '  client_max_body_size 1500k;',
-    '  location ~ ^/(downloads|updates)/ { root '+pub+'; limit_conn vb_beta_downloads 2; limit_rate 256k; try_files $uri =404; }',
+    '  location ~ ^/(downloads|updates)/ { proxy_pass http://127.0.0.1:3104; limit_conn vb_beta_downloads 2; proxy_buffering off; proxy_read_timeout 600s; }',
+    '  location ~ "^/api/rooms/[a-f0-9]{32}/attachments/[a-f0-9]{32}$" { client_max_body_size 26m; proxy_pass http://127.0.0.1:3103; proxy_http_version 1.1; proxy_set_header Host $host; proxy_buffering off; proxy_request_buffering off; proxy_read_timeout 1200s; proxy_send_timeout 1200s; }',
     '  location / { proxy_pass http://127.0.0.1:3103; proxy_http_version 1.1; proxy_set_header Host $host;',
     '    proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-Proto $scheme;',
     '    proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade;',

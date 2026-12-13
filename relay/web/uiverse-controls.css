@@ -16,45 +16,32 @@ MIT License, Copyright (c) reglobby (murphyy)
 */
 
 a.vb-download {
-  position:relative; display:inline-flex; flex-direction:column; flex:0 0 50px;
-  align-items:center; justify-content:center;
-  inline-size:50px; block-size:50px; border-radius:50%; background:#1b1b1b;
-  color:#d6b2ff; text-decoration:none; box-shadow:2px 2px 10px #0002;
-  transition:background-color .3s,color .3s;
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; flex:none;
+  min-block-size:44px; padding-inline:12px; border:1px solid #426873; border-radius:10px;
+  background:#1b2a33; color:#d9edf0; text-decoration:none;
+  font-size:13px; font-weight:600; line-height:1.2; white-space:nowrap;
+  transition:background-color .16s ease,border-color .16s ease;
 }
-.vb-download-arrow { fill:currentColor; }
+.vb-download-icon {
+  display:grid; justify-items:center; gap:2px; flex:none;
+  inline-size:16px; color:var(--accent,#80c9d5);
+}
+.vb-download-arrow { display:block; inline-size:12px; block-size:12px; fill:currentColor; }
 .vb-download-tray {
-  inline-size:18px; block-size:5px; border:2px solid #b68fff; border-block-start:0;
-  transition:border-color .3s;
+  inline-size:14px; block-size:4px; border:1.5px solid currentColor;
+  border-block-start:0; border-radius:0 0 2px 2px;
 }
-.vb-download-tip {
-  position:absolute; z-index:1; inset-inline-start:calc(100% + 9px); inset-block-start:50%;
-  transform:translateY(-50%); opacity:0; pointer-events:none; white-space:nowrap;
-  padding:5px 10px; border-radius:5px; background:#0c0c0c; color:#fff;
-  font-size:13px; letter-spacing:.5px; transition:opacity .2s;
+a.vb-download:focus-visible { background:#243d48; border-color:var(--accent,#80c9d5); }
+@media (max-width:560px){
+  header a.vb-download { padding-inline:8px; }
+  header .vb-download-platform { display:none; }
 }
-.vb-download-tip::before {
-  content:""; position:absolute; inset-inline-start:-5px; inset-block-start:calc(50% - 5px);
-  inline-size:10px; block-size:10px; background:#0c0c0c; transform:rotate(45deg);
-}
-header nav a.vb-download .vb-download-tip {
-  inset-inline-start:auto; inset-inline-end:0; inset-block-start:calc(100% + 9px);
-  transform:none;
-}
-header nav a.vb-download .vb-download-tip::before {
-  inset-inline-start:auto; inset-inline-end:20px; inset-block-start:-5px;
-}
-a.vb-download:focus-visible { background:#965eff; color:#fff; }
-.vb-download:focus-visible .vb-download-tray { border-color:#ebebeb; }
-.vb-download:focus-visible .vb-download-tip { opacity:1; }
 @media (hover:hover) and (pointer:fine){
-  a.vb-download:hover { background:#965eff; color:#fff; }
-  .vb-download:hover .vb-download-tray { border-color:#ebebeb; }
-  .vb-download:hover .vb-download-tip { opacity:1; }
-  .vb-download:hover .vb-download-arrow { animation:vb-download-slide-in .6s cubic-bezier(.25,.46,.45,.94) both; }
+  a.vb-download:hover { background:#243d48; border-color:var(--accent,#80c9d5); }
+  .vb-download:hover .vb-download-arrow { animation:vb-download-slide-in .24s ease-out; }
 }
 @keyframes vb-download-slide-in {
-  from { transform:translateY(-10px); opacity:0; }
+  from { transform:translateY(-4px); opacity:.5; }
   to { transform:translateY(0); opacity:1; }
 }
 
@@ -128,45 +115,45 @@ button[role="switch"]:is(.vb-slide-switch,.vb-speaker-switch),button.vb-enter {
   border:0; border-radius:12px; background:transparent;
   color:var(--text,#f5f5f2); text-align:start; line-height:1.25;
 }
-button.vb-enter { font-size:13px; font-weight:600; }
-/* From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/soft-octopus-29
-   MIT License, Copyright (c) vinodjangid07 (Vinod Jangid) */
-.vb-entry-glyph { position:relative; display:grid; flex:none; place-items:center; inline-size:40px; block-size:40px; transition:transform .5s; }
-.vb-entry-bar { position:absolute; inline-size:70%; block-size:4px; border-radius:4px; background:#b05cff; transition:transform .5s,inline-size .5s; }
-.vb-entry-bar:first-child { transform:translateY(-14px); }
-.vb-entry-bar:nth-child(2) { inline-size:100%; transition-duration:.8s; }
-.vb-entry-bar:last-child { transform:translateY(14px); }
-.vb-enter[aria-busy=true] .vb-entry-glyph { transform:rotate(180deg); }
-.vb-enter[aria-busy=true] .vb-entry-bar:first-child { inline-size:100%; transform:rotate(45deg); }
-.vb-enter[aria-busy=true] .vb-entry-bar:nth-child(2) { transform:scaleX(0); transition-duration:.5s; }
-.vb-enter[aria-busy=true] .vb-entry-bar:last-child { inline-size:100%; transform:rotate(-45deg); }
-.vb-enter:disabled:not([aria-busy=true]) .vb-entry-glyph { opacity:.4; }
+/* Motion reference from Uiverse.io by gharsh11032000 - https://uiverse.io/gharsh11032000/loud-chicken-53/
+   MIT License, Copyright (c) 2026 gharsh11032000 (Harsh Gupta) */
+button.vb-enter {
+  border:1px solid #38606b; background:#1d2d35; color:#d2edf1;
+  border-radius:12px; padding-inline:13px; gap:8px; font-size:13px; font-weight:650;
+}
+.vb-entry-glyph {display:grid;place-items:center;inline-size:23px;block-size:23px;flex:none;color:var(--accent,#80c9d5);transition:transform .16s ease-out}
+.vb-entry-glyph svg {width:19px;height:19px}
+.vb-enter:hover:not(:disabled),.vb-enter:focus-visible {border-color:var(--accent,#80c9d5);background:#223942}
+.vb-enter:hover:not(:disabled) .vb-entry-glyph {transform:translateX(3px)}
+.vb-enter[aria-busy=true] .vb-entry-glyph {opacity:.65;transform:translateX(3px)}
+.vb-enter:disabled:not([aria-busy=true]) .vb-entry-glyph {opacity:.35}
 button:is(.vb-slide-switch,.vb-enter,.vb-speaker-switch):disabled { color:#999; background:transparent; }
 :is(.vb-slide-switch,.vb-enter,.vb-speaker-switch):disabled:not([aria-busy="true"]) > :is(.vb-slide-track,.vb-speaker-disc) { opacity:.52; }
 button:is(.vb-slide-switch,.vb-enter,.vb-speaker-switch):hover:not(:disabled) { filter:none; }
+/* Compact switch reference from Uiverse.io by Type-Delta - https://uiverse.io/Type-Delta/smart-fox-47
+   MIT License, Copyright (c) 2026 Type-Delta */
 .vb-slide-track {
-  isolation:isolate; display:block; flex:none; overflow:hidden;
-  inline-size:var(--vb-slide-width,60px); block-size:var(--vb-slide-height,30px);
-  border-radius:15px; background:#ecf0f3;
-  box-shadow:-5px -2px 7px #fff5,5px 3px 8px #d1d9e658,4px 4px 4px #d1d9e6 inset,-4px -4px 4px #fff inset;
-  pointer-events:none;
+  display:block;flex:none;inline-size:38px;block-size:22px;box-sizing:border-box;
+  border:1px solid #53616e;border-radius:14px;background:#2b323d;padding:3px;
+  pointer-events:none;transition:background .16s,border-color .16s;
 }
 .vb-slide-indicator {
-  display:block; inline-size:200%; block-size:100%; border-radius:15px;
-  background:#ecf0f3; box-shadow:-8px -4px 8px #fff,8px 4px 12px #d1d9e6;
-  transform:translate3d(-75%,0,0); transition:transform .4s cubic-bezier(.85,.05,.18,1.35);
+  display:block;inline-size:14px;block-size:14px;border-radius:50%;background:#aeb9c6;
+  transition:transform .18s ease-out,background .16s;
 }
-.vb-slide-switch[aria-checked="true"] .vb-slide-indicator { transform:translate3d(25%,0,0); }
+.vb-slide-switch[aria-checked="true"] .vb-slide-track {background:#273c45;border-color:#6da8b2}
+.vb-slide-switch[aria-checked="true"] .vb-slide-indicator {transform:translateX(16px);background:#80c9d5}
 .vb-slide-label,.vb-switch-label { min-inline-size:0; overflow-wrap:anywhere; }
 
 button.vb-speaker-switch[role="switch"] { min-block-size:50px; padding:0; }
 button.vb-speaker-switch:active:not(:disabled) { transform:none; }
 .vb-speaker-disc {
   position:relative; display:grid; place-items:center; flex:none;
-  inline-size:50px; block-size:50px; overflow:hidden; border-radius:50%;
-  background:#272727; box-shadow:2px 2px 10px #0002;
+  inline-size:32px; block-size:32px; overflow:hidden; border-radius:9px;
+  background:#29323f;
   transition:background-color .3s,transform .3s;
 }
+.vb-speaker-switch[aria-checked=true] .vb-speaker-disc{background:#2a424c}
 .vb-speaker-disc svg { position:absolute; inline-size:18px; block-size:18px; transition:opacity .3s; }
 .vb-speaker-waves,.vb-speaker-switch[aria-checked="false"] .vb-speaker-muted { opacity:1; }
 .vb-speaker-muted,.vb-speaker-switch[aria-checked="false"] .vb-speaker-waves { opacity:0; }

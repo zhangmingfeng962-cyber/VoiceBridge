@@ -13,6 +13,8 @@ import {getRooms,renderRooms,publicAdmission,publicLink} from './lobby.js';
 import {openRoom,takeRoomEntry} from './open-room.js';
 import {readRecovery,saveRecovery} from './room-recovery.js';
 import {RoomChatPanel} from './room-chat.js';
+import {coverPicker,coverUrl} from './room-presets.js';
+import {mountIcons,iconMarkup} from './room-icons.js';
 const el=id=>document.getElementById(id),room=location.pathname.match(/^\/rooms?\/([a-f0-9]{32})$/)?.[1],parts=location.hash.slice(1).split('.');
 let token=parts[0],key=parts[1],cipher=room&&/^[a-f0-9]{64}$/.test(parts[1]||'')?new RoomCrypto(room,parts[1]):null;
 let paired=parts[2]==='desktop',nativeId=parts[3],controlToken=parts[4];
@@ -71,7 +73,6 @@ const desktopLaunch=new DesktopLaunch({
   goodbye:()=>leave('软件已接管，正在同步程序音源'),
   attach:result=>{
     paired=true;nativeId=result.memberId;controlToken=result.controlToken;
-    showAttachedTools();
     el('desktopJoin').href=desktopColdLink();el('desktopJoin').removeAttribute('aria-disabled');
     void join();
   }
@@ -132,18 +133,38 @@ function memberCard(id){
     <div class="memberVisual">
       <div class="memberCamera"></div>
       <div class="memberIdentity"><img class="memberAvatar" alt="" hidden><span class="memberInitial" aria-hidden="true"></span></div>
+      <button class="memberMenuButton iconControl" type="button" aria-label="成员设置" title="成员设置" aria-expanded="false"><span data-icon="dots"></span></button>
     </div>
     <div class="memberInfo">
       <h3 class="memberName"></h3>
       <p class="memberStatus"></p>
       <div class="memberCameraDetails"></div>
       <progress class="memberLevel" max="1" value="0" aria-label="发言电平"></progress>
+    </div>
+    <div class="memberMenu" popover="auto">
       <div class="memberActions">
         <button type="button" class="mini memberListen">人声收听：开</button>
         <button type="button" class="mini kick">移出</button>
       </div>
       <div class="memberVolumes"></div>
+      <a class="memberProfile" href="/account" target="_blank" rel="noopener" hidden>编辑我的资料</a>
     </div>`;
+  mountIcons(card);
+  const trigger=card.querySelector('.memberMenuButton'),menu=card.querySelector('.memberMenu');
+  if(menu.showPopover){
+    menu.addEventListener('toggle',event=>trigger.setAttribute('aria-expanded',String(event.newState==='open')));
+    trigger.onclick=()=>{
+      if(menu.matches(':popover-open')){menu.hidePopover();return;}
+      const rect=trigger.getBoundingClientRect();
+      menu.showPopover();
+      menu.style.left=Math.max(8,Math.min(rect.right-menu.offsetWidth,innerWidth-menu.offsetWidth-8))+'px';
+      menu.style.top=Math.max(8,Math.min(rect.bottom+6,innerHeight-menu.offsetHeight-8))+'px';
+    };
+  }else{
+    menu.hidden=true;
+    trigger.onclick=()=>{menu.hidden=!menu.hidden;trigger.setAttribute('aria-expanded',String(!menu.hidden));};
+  }
+  if(media)card.querySelector('.memberProfile').onclick=event=>{event.preventDefault();window.chrome?.webview?.postMessage({type:'openProfile'});};
   const level=card.querySelector('.memberLevel');level.hidden=!media;
   card.querySelector('.memberListen').onclick=()=>{
     const value=(options.memberVoice[id]??100)>0?0:100;
@@ -171,9 +192,6 @@ function memberCard(id){
 }
 function members(){
   el('memberEmpty').hidden=roster.length>0;
-  el('navMembers').replaceChildren(...roster.map(member=>{
-    const item=document.createElement('li');item.textContent=member.name+(member.id===selfId?'（你）':'');item.dataset.online=String(member.connected!==false);item.title=item.textContent;return item;
-  }));
   const mine=roster.find(m=>m.id===selfId);
   if(mine){if(document.activeElement!==el('nickname'))el('nickname').value=mine.name;savePreferences({nickname:mine.name});}
   const present=new Set(roster.map(m=>m.id));
@@ -189,6 +207,8 @@ function members(){
     card.querySelector('.memberStatus').textContent=member.connected===false?'网络波动 · 正在重连':(member.microphone?'麦克风开启':'麦克风关闭')+(member.music?' · 正在共享 '+(member.source||'音乐'):'');
     card.querySelector('.memberActions').hidden=self;
     card.querySelector('.memberVolumes').hidden=self;
+    card.querySelector('.memberProfile').hidden=!self;
+    card.querySelector('.memberMenuButton').setAttribute('aria-label',member.name+'的设置');
     card.querySelector('.kick').hidden=self||roomInfo?.ownerId!==selfId;
     card.classList.toggle('off',!member.microphone&&!member.music);
   }
@@ -308,7 +328,7 @@ function openSocket(current){
   let hostToken;
   try{hostToken=sessionStorage.getItem('voicebridge-owner:'+room);}catch{}
   if(!paired)joinNonce??=hex(crypto.getRandomValues(new Uint8Array(16)));
-  const request=paired?{type:'join',version:4,videoVersion:2,videoHandoff:true,role:media?'media':'controller',memberId:nativeId,controlToken,controlOnly:parts.includes('controls')}:{type:'join',version:4,videoVersion:2,chatVersion:1,role:'browser',knownPublicRoom:publicEntry,token,name:cleanNickname(el('nickname').value)||'朋友',hostToken,canResume:true,joinNonce,...(memberResume?{resume:memberResume}:{})};
+  const request=paired?{type:'join',version:4,videoVersion:2,videoHandoff:true,chatVersion:media?undefined:2,role:media?'media':'controller',memberId:nativeId,controlToken,controlOnly:parts.includes('controls')}:{type:'join',version:4,videoVersion:2,chatVersion:2,role:'browser',knownPublicRoom:publicEntry,token,name:cleanNickname(el('nickname').value)||'朋友',hostToken,canResume:true,joinNonce,...(memberResume?{resume:memberResume}:{})};
   const ws=new RuntimeSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/rooms/'+room+'/voice',runtime,room,key,media?'media':paired?'controller':'browser',embedded,request);socket=ws;ws.binaryType='arraybuffer';let pending=0,lastSeen=Date.now();
   const timeout=setTimeout(()=>networkLost(ws),22000);
   ws.cleanup=()=>{clearTimeout(timeout);};
@@ -333,20 +353,20 @@ function openSocket(current){
       retryCount=0;recoveryStarted=0;enabled(true);audio?.setNetworkConnected(true);refreshControls();
       if(!sameMember)screenView.join(selfId);else screenView.resume();lastFlags=null;
       if(media)window.chrome?.webview?.postMessage({type:"mediaReady"});
+      if(!media)chat.connected(cipher,selfId,ws,message.chatVersion);
       connectionState('已连接');text(paired?'客户端已连接 · 本页控制房间，不重复播放声音':wasJoined?'连接已恢复，保留原有声音与音量设置':'已进入房间 · 正在开启麦克风');
       if(pendingNickname){ws.send(JSON.stringify({type:'rename',name:pendingNickname}));pendingNickname=null;}
       el('nickname').disabled=false;
       if(paired){for(const id of controlIds)el(id).disabled=true;setToggle(el('microphone'),'正在同步麦克风…',options.microphone);el('roomHint').textContent='本机专属控制页。昵称会记住，邀请朋友请使用“邀请朋友”。';}
       else{
         joinNonce=null;
-        if(message.chatVersion===1)ws.send(JSON.stringify({type:'welcome:ack'}));
-        chat.connected(cipher,selfId,ws,message.chatVersion===1);
+        if(message.chatVersion)ws.send(JSON.stringify({type:'welcome:ack'}));
         if(memberResume)void desktopLaunch.ready({id:selfId,resumeToken:memberResume.token,token,key});
         if(!wasJoined){void setBrowserMicrophone(restoredMicrophone);void refreshMicrophones();}else sendFlags();
       }
     }
-    if(!paired&&message.type?.startsWith('chat:'))chat.receive(message);
-    if(message.type==='room'){roomInfo=message;el('roomName').textContent=message.name;el('manageRoom').hidden=message.ownerId!==selfId;if(!joined||paired){el('desktopJoin').href=desktopColdLink();el('desktopJoin').removeAttribute('aria-disabled');}members();}
+    if(!media&&message.type?.startsWith('chat:'))chat.receive(message);
+    if(message.type==='room'){roomInfo=message;el('roomName').textContent=message.name;el('manageRoom').hidden=message.ownerId!==selfId;showCurrentCover(message);if(!joined||paired){el('desktopJoin').href=desktopColdLink();el('desktopJoin').removeAttribute('aria-disabled');}members();}
     if(message.type==='room:error')text(message.error);if(message.type==='invitation')token=message.token;
     if(message.type==='desktopConnection'){connectionState(message.connected?'已连接':'客户端正在重连',!message.connected);if(!message.connected)text('Windows 客户端正在重连，音量与开关仍可调整；恢复后同步最新选择。');}
     if(typeof message.type==='string'&&message.type.startsWith('screen:'))void screenView.receive(message);
@@ -432,8 +452,8 @@ async function toggleBrowserMusic(source){
 }
 if(media&&window.chrome?.webview)window.chrome.webview.addEventListener('message',({data})=>{
   if(data?.type==='showScreen'){
-    const button=[el('videoActivate'),el('cameraStart'),el('screenStart'),el('videoSettings')].find(value=>!value.hidden&&!value.disabled);
-    button?.focus();el('videoDock').scrollIntoView({block:'nearest'});
+    const button=data.panel==='camera'?el('openCamera'):el('openScreen');
+    button.click();
     return;
   }
   if(data?.type!=='nativeMembers')return;
@@ -452,11 +472,31 @@ el('resumeAudio').onclick=()=>audio?.resumePlayback();
 
 desktopLaunch.cold(desktopColdLink());
 el('audioSettings').onclick=()=>el('settingsDialog').showModal();el('closeSettings').onclick=()=>el('settingsDialog').close();
-el('manageRoom').onclick=()=>{if(!roomInfo||roomInfo.ownerId!==selfId)return;el('managedName').value=roomInfo.name;el('managedPublic').checked=roomInfo.public;el('manageDialog').showModal();};
+const managedCover=coverPicker(el('managedCover'));
+el('manageRoom').onclick=()=>{if(!roomInfo||roomInfo.ownerId!==selfId)return;el('managedName').value=roomInfo.name;el('managedPublic').checked=roomInfo.public;managedCover.select(roomInfo.coverId);el('manageDialog').showModal();};
 el('closeManage').onclick=()=>el('manageDialog').close();
-el('saveRoom').onclick=()=>{if(socket?.readyState!==WebSocket.OPEN)return;socket.send(JSON.stringify({type:'room:update',name:el('managedName').value,public:el('managedPublic').checked,publicKey:el('managedPublic').checked?key:undefined}));el('manageDialog').close();};
+el('saveRoom').onclick=()=>{if(socket?.readyState!==WebSocket.OPEN)return;socket.send(JSON.stringify({type:'room:update',name:el('managedName').value,coverId:managedCover.value,public:el('managedPublic').checked,publicKey:el('managedPublic').checked?key:undefined}));el('manageDialog').close();};
 let switchingRoom=false;
-async function refreshRoomLobby(){try{lobbyRooms=await getRooms();if(!switchingRoom){filterRoomLobby();el('roomLobbyStatus').textContent=lobbyRooms.length+' 个公开房间';}}catch(error){if(!switchingRoom)el('roomLobbyStatus').textContent=error.message+'，当前连麦继续。';}}
+async function refreshRoomLobby(){try{lobbyRooms=await getRooms();if(!switchingRoom){filterRoomLobby();renderRoomRail();el('roomLobbyStatus').textContent=lobbyRooms.length+' 个公开房间';}}catch(error){if(!switchingRoom)el('roomLobbyStatus').textContent=error.message+'，当前连麦继续。';}}
+function showCurrentCover(entry){
+  const url=coverUrl(entry.coverId),button=el('navCurrent');
+  button.title=entry.name;button.setAttribute('aria-label','当前房间 · '+entry.name);
+  if(!url)return;
+  let image=button.querySelector('img');
+  if(!image){image=document.createElement('img');image.alt='';button.replaceChildren(image);}
+  if(image.getAttribute('src')!==url)image.src=url;
+}
+function renderRoomRail(){
+  el('roomRailRooms').replaceChildren(...lobbyRooms.filter(entry=>entry.id!==room).map(entry=>{
+    const button=document.createElement('button'),url=coverUrl(entry.coverId);
+    button.type='button';button.className='iconControl';button.title=entry.name;button.setAttribute('aria-label',entry.name);
+    button.disabled=entry.canJoin===false||entry.count>=entry.capacity;
+    if(url){const image=document.createElement('img');image.src=url;image.alt='';button.append(image);}
+    else button.innerHTML=iconMarkup('room');
+    button.onclick=()=>void switchRoom(entry.id,button);
+    return button;
+  }));
+}
 function filterRoomLobby(){
   if(switchingRoom)return;
   const query=el('roomSearch').value.trim().toLocaleLowerCase();
@@ -466,25 +506,34 @@ async function switchRoom(id,button){
   if(switchingRoom)return;
   if(joined&&id===room){el('hideLobby').click();return;}
   if(joined&&!confirm('进入其他房间将离开当前房间，是否切换？'))return;
-  switchingRoom=true;button.disabled=true;setRoomEntryBusy(button,true);el('roomLobbyStatus').textContent='';
+  switchingRoom=true;button.disabled=true;if(button.classList.contains('vb-enter'))setRoomEntryBusy(button,true);el('roomLobbyStatus').textContent='';
   try{await leave('正在切换房间',true);await openRoom(publicLink(id));}
-  catch(error){switchingRoom=false;button.disabled=false;setRoomEntryBusy(button,false);el('roomLobbyStatus').textContent=error.message;}
+  catch(error){switchingRoom=false;button.disabled=false;if(button.classList.contains('vb-enter'))setRoomEntryBusy(button,false);el('roomLobbyStatus').textContent=error.message;}
 }
 el('showLobby').onclick=event=>{event.preventDefault();el('roomWorkspace').hidden=true;el('roomLobby').hidden=false;void refreshRoomLobby();};el('hideLobby').onclick=()=>{el('roomWorkspace').hidden=false;el('roomLobby').hidden=true;};el('roomSearch').oninput=filterRoomLobby;
 el('navLobby').onclick=()=>el('showLobby').click();el('navCurrent').onclick=()=>el('hideLobby').click();
-const sideTabs=[...document.querySelectorAll('[data-room-panel]')],mobileTabs=[...document.querySelectorAll('[data-mobile-room]')];
-function selectPanel(panel){
-  el('chatPanel').hidden=panel!=='chat';el('roomTools').hidden=panel!=='tools';
-  for(const tab of sideTabs)tab.setAttribute('aria-pressed',String(tab.dataset.roomPanel===panel));
-}
-for(const tab of sideTabs)tab.onclick=()=>selectPanel(tab.dataset.roomPanel);
+const mobileTabs=[...document.querySelectorAll('[data-mobile-room]')];
 for(const tab of mobileTabs)tab.onclick=()=>{
   const panel=tab.dataset.mobileRoom;el('roomWorkspace').dataset.narrowPanel=panel;
   for(const choice of mobileTabs)choice.setAttribute('aria-pressed',String(choice===tab));
-  if(panel!=='members')selectPanel(panel);
 };
-function showAttachedTools(){document.querySelector('[data-room-panel=chat]').hidden=true;document.querySelector('[data-mobile-room=chat]').hidden=true;selectPanel('tools');}
-if(paired)showAttachedTools();
+for(const button of document.querySelectorAll('[data-open-panel]')){
+  const panel=el(button.dataset.openPanel),original=el(button.dataset.stateSource),label=button.getAttribute('aria-label');
+  const update=()=>{
+    const on=(original.getAttribute('aria-checked')||original.getAttribute('aria-pressed'))==='true';
+    button.dataset.active=String(on);
+    button.title=label+' · '+(on?'开启':'关闭');
+    button.setAttribute('aria-label',button.title);
+    if(media&&(original.id==='cameraStart'||original.id==='screenStart'))
+      window.chrome?.webview?.postMessage({type:'mediaState',screen:el('screenStart').getAttribute('aria-checked')==='true',camera:el('cameraStart').getAttribute('aria-checked')==='true'});
+  };
+  new MutationObserver(update).observe(original,{attributes:true,attributeFilter:['aria-checked','aria-pressed']});
+  button.onclick=()=>{if(!panel.open)panel.showModal();};
+  update();
+}
+for(const button of document.querySelectorAll('[data-close-panel]'))button.onclick=()=>button.closest('dialog').close();
+mountIcons();
+if(!embedded)void refreshRoomLobby();
 
 document.addEventListener('change',event=>{
   if(event.target.matches?.('input[type=range]')&&settingsTimer)flushOptions();
