@@ -76,6 +76,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $PSNativeCommandUseErrorActionPreference=$true
+          Push-Location relay
+          try { npm ci --ignore-scripts } finally { Pop-Location }
           dotnet test VoiceBridge.sln -c Release --nologo
           New-Item -ItemType Directory -Force artifacts/installer,artifacts/source | Out-Null
           $base='VoiceBridge.Desktop-0.17.0-win-x64-full.nupkg'
@@ -84,9 +86,6 @@ jobs:
           & scripts/Build-Installer.ps1 -Channel Stable -Version '0.18.0' -Notes docs/RELEASE-NOTES-0.18.0.md -PayloadDirectory artifacts/reviewed -ApprovedPayloadSha256 $env:APPROVED_PAYLOAD
           $sourcePaths=@('.gitattributes','.gitignore','.github','CHANGELOG.md','Directory.Build.props','global.json','LICENSE','README.md','VoiceBridge.sln','branding','docs','relay','scripts','src','tests','third-party')
           git archive --format=zip --prefix=VoiceBridge/ --output=artifacts/source/VoiceBridge-v0.18.0-source.zip $env:APP_SOURCE_COMMIT -- @sourcePaths
-          Push-Location relay
-          npm ci --ignore-scripts
-          Pop-Location
           node scripts/Build-OfflineRelay.mjs artifacts/offline-relay
       - name: Verify the delta reconstructs the stable application
         shell: pwsh
