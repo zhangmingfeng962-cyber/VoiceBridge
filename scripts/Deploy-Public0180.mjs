@@ -372,8 +372,6 @@ try {
   await swap(previousFiles.get(feed + '.sig'), signature);
   const checksums = [setup, full, delta, source, feed].map(name => manifest.files[name].sha256 + '  ' + name);
   checksums.push(digest(signature) + '  ' + feed + '.sig');
-  await swap(newFiles.get(checksumName), checksums.join('\n') + '\n');
-  added.push(newFiles.get(checksumName));
 
   if (!ready(JSON.parse(https('/health'))) || digest(https('/updates/' + feed)) !== manifest.files[feed].sha256 ||
       https('/updates/' + feed + '.sig').trim() !== signature)
@@ -387,6 +385,9 @@ try {
     '-o', '/dev/null', '-w', '%{http_code}', 'https://' + host + '/api/rooms/' + 'a'.repeat(32) + '/attachments/' + 'a'.repeat(32)]);
   if (attachmentStatus !== '401') throw Error('Unexpected public attachment authentication response');
   run('systemctl', ['is-active', 'voicebridge', 'nginx', 'coturn', 'voicebridge-turn-bandwidth']);
+  // The GitHub finalizer waits for the checksum file, so expose it after activation checks.
+  await swap(newFiles.get(checksumName), checksums.join('\n') + '\n');
+  added.push(newFiles.get(checksumName));
   console.log('VOICEBRIDGE_0180_OFFICIAL_ACTIVE', backup);
 } catch (error) {
   if (stopped) {
