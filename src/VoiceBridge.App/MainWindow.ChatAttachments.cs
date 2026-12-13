@@ -2,9 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using Microsoft.Win32;
 using VoiceBridge.App.Room;
 using VoiceBridge.Core;
@@ -115,6 +113,8 @@ public partial class MainWindow
                     if(ReferenceEquals(attachmentTransfer,cancel))ChatNotice.Text=percent==100?"服务器正在接收附件…":$"上传 {percent}%";
                 }),cancel.Token);
                 draft.Uploaded=attachment;
+                if(attachment.Image&&ReferenceEquals(draft,attachmentDraft)&&ReferenceEquals(client,room))
+                    lastSentChatImage=(attachment.Id,bytes);
             }
             if(ReferenceEquals(draft,attachmentDraft))
                 ChatNotice.Text=client.SendAttachment(draft.Uploaded)?"正在发送附件消息…":"连接恢复后可以重试发送附件";
@@ -143,6 +143,7 @@ public partial class MainWindow
         attachmentDraft=null;
         attachmentTransfer?.Cancel();
         attachmentTransfer=null;
+        ClearChatImages();
         EmojiPopup.IsOpen=false;
         nativeScreenActive=nativeCameraActive=false;
     }
@@ -164,42 +165,4 @@ public partial class MainWindow
         finally{action.IsEnabled=true;}
     }
 
-    private async void PreviewChatAttachment_Click(object sender,RoutedEventArgs e)
-    {
-        if(sender is not Button {DataContext:RoomChatLine {Attachment:{} attachment}} action||room is not {} client)return;
-        action.IsEnabled=false;
-        try
-        {
-            byte[] bytes=await client.DownloadAttachmentAsync(attachment);
-            if(!RoomAttachment.IsImage(bytes))throw new InvalidDataException("该文件无法作为图片预览");
-            using var stream=new MemoryStream(bytes);
-            var image=new System.Windows.Controls.Image {Stretch=Stretch.Uniform,Margin=new Thickness(12)};
-            var preview=new Window {Owner=this,Title=attachment.Name,Content=image,Width=620,Height=470,Background=new SolidColorBrush(Color.FromRgb(17,21,28)),WindowStartupLocation=WindowStartupLocation.CenterOwner};
-            DispatcherTimer? animation=null;
-            if(SystemParameters.ClientAreaAnimation&&(bytes.AsSpan().StartsWith("GIF87a"u8)||bytes.AsSpan().StartsWith("GIF89a"u8)))
-            {
-                int width=bytes[6]|bytes[7]<<8,height=bytes[8]|bytes[9]<<8;
-                if(width*(long)height>4_000_000)throw new InvalidDataException("图片尺寸过大，可以下载查看");
-                var frames=new GifBitmapDecoder(stream,BitmapCreateOptions.DelayCreation,BitmapCacheOption.OnDemand).Frames;
-                image.Source=frames[0];
-                if(frames.Count>1&&frames.Count<=200)
-                {
-                    int frame=0;
-                    animation=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(100)};
-                    animation.Tick+=(_,_)=>image.Source=frames[++frame%frames.Count];
-                    animation.Start();
-                }
-            }
-            else
-            {
-                var bitmap=new BitmapImage();
-                bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.DecodePixelWidth=620;bitmap.StreamSource=stream;bitmap.EndInit();
-                image.Source=bitmap;
-            }
-            try{preview.ShowDialog();}finally{animation?.Stop();}
-        }
-        catch(Exception ex)when(ex is IOException or InvalidOperationException or System.Net.Http.HttpRequestException or CryptographicException or NotSupportedException or ArgumentException or OperationCanceledException)
-        {ChatNotice.Text="预览失败，可以下载原文件。"+ex.Message;}
-        finally{action.IsEnabled=true;}
-    }
 }

@@ -189,9 +189,11 @@ public partial class MainWindow : Window
         if(chatFirst!=first||chatLast!=last||chatCount!=state.Lines.Length)
         {
             bool bottom=ChatScroll.ScrollableHeight-ChatScroll.VerticalOffset<36;
+            RetainChatImages(state.Lines);
             chatFirst=first;chatLast=last;chatCount=state.Lines.Length;ChatLog.ItemsSource=state.Lines;
             if(bottom)Dispatcher.BeginInvoke(ChatScroll.ScrollToEnd,DispatcherPriority.Loaded);
         }
+        SetChatImageConnection(client.AttachmentsAvailable);
         if(state.FailedText is {} failed&&displayedChatFailure!=failed&&ChatInput.Text.Length==0){ChatInput.Text=failed;displayedChatFailure=failed;}
         if(attachmentDraft is { } draft && state.Lines.Any(line=>line.Attachment?.Id==draft.Id)){attachmentDraft=null;ChatNotice.Text="";}
         if(attachmentDraft is null && (state.Notice.Length>0||ChatNotice.Text!="消息最多 500 字"))ChatNotice.Text=state.Notice;
