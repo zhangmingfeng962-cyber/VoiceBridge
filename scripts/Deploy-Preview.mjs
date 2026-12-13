@@ -211,7 +211,7 @@ try{
     try{health=await(await fetch('http://127.0.0.1:3103/health')).json();if(health.ready)break;}catch{}
     await new Promise(res=>setTimeout(res,400));
   }
-  if(health?.release!==version||health.channel!=='preview'||health.roomLimit!==1||health.maxAttachmentBytes!==25*1024*1024)throw Error('Preview is not ready');
+  if(health?.release!==version||health.channel!=='preview'||health.roomLimit!==2||health.maxAttachmentBytes!==25*1024*1024)throw Error('Preview is not ready');
   const downloadHealth=await fetch('http://127.0.0.1:3104/updates/'+feedName,{method:'HEAD'});
   if(!downloadHealth.ok)throw Error('Preview download queue is not ready');
   const tlsConfig=['limit_conn_zone $server_name zone=vb_beta_downloads:1m;','server {','  listen 443 ssl;',

@@ -23,7 +23,7 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
   if(channel==='preview'&&(!valid(authOptions.previewInviteHash||process.env.PREVIEW_INVITE_HASH,64)||!authRequired||
     !origin||new URL(origin).hostname!=='preview.voicebridge-room.cn'&&!['localhost','127.0.0.1'].includes(new URL(origin).hostname)))
     throw Error('Preview requires its own origin, account service and registration invite');
-  const preview=channel==='preview',roomLimit=preview?1:4;
+  const preview=channel==='preview',roomLimit=preview?2:4;
   const version=preview?'0.18.0-beta.1':'0.18.0',scheme=preview?'voicebridge-preview':'voicebridge';
   const installer=preview?'/downloads/VoiceBridgeSetup.exe':'https://github.com/zhangmingfeng962-cyber/VoiceBridge/releases/latest/download/VoiceBridgeSetup.exe';
   if(!valid(publishKeyHash,64))throw new Error('Configure PUBLISH_KEY_HASH. Never publish the sender key.');
@@ -78,6 +78,16 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
   function expireSeats(roomId){
     const time=now();
     for(const peer of peers.values())if((!roomId||peer.room===roomId)&&peer.disconnectedAt!==null&&time-peer.disconnectedAt>=resumeMs)dropPeer(peer);
+  }
+  function findReplaceableReservation(userId){
+    const pending=[...rooms.values()].find(room=>!room.started&&room.ownerAccountId===userId);
+    if(pending)return {room:pending,members:[]};
+    for(const room of rooms.values()){
+      const members=[...peers.values()].filter(peer=>peer.room===room.id);
+      if(members.length&&members.every(peer=>peer.userId===userId&&peer.disconnectedAt!==null&&
+        [peer.socket,peer.controller,peer.media].every(socket=>socket?.readyState!==WebSocket.OPEN)))return {room,members};
+    }
+    return null;
   }
   const auth=authRequired?await createAuth({...authOptions,previewInviteHash:preview?(authOptions.previewInviteHash||process.env.PREVIEW_INVITE_HASH):null,authorizeAttachment:(identity,body)=>{const member=peers.get(body.memberId);return member?.room===body.roomId&&member?.userId===identity.userId&&member.role==='desktop';},onChange:result=>{
     const affected=new Set();for(const peer of [...peers.values()]){
@@ -179,8 +189,11 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
             json(res,200,previous.response);return;
           }
         }
+        expireSeats();
         for(const id of rooms.keys())liveRoom(id);
-        if(!roomCapacityAvailable()||rooms.size>=64||requestKey&&creationRequests.size>=4096){json(res,429,{code:'room_capacity',error:'服务器的房间额度已满，请等其他房间空闲后重试'});return;}
+        const atCapacity=!roomCapacityAvailable();
+        const replacement=atCapacity&&identity?findReplaceableReservation(identity.userId):null;
+        if(atCapacity&&!replacement||rooms.size>=64||requestKey&&creationRequests.size>=4096){json(res,429,{code:'room_capacity',error:'服务器的房间额度已满，请等其他房间空闲后重试'});return;}
         if(!authorized){
           for(const [key,value] of creationAttempts)if(value.until<=time)creationAttempts.delete(key);
           const attempt=creationAttempts.get(account)||{count:0,until:time+60000};
@@ -193,6 +206,11 @@ export async function startServer({port=Number(process.env.PORT||3000),host='0.0
         const id=hex(16),writeToken=hex(32),listenToken=hex(32);
         const expires=time+(authorized||requestKey?120000:30000);
         const response={id,writeToken,listenToken,protocol:3,expiresIn:(expires-time)/1000};
+        if(replacement){
+          // The accepted creation can reuse the caller's idle slot without disturbing other members.
+          if(replacement.room.started)for(const peer of replacement.members)dropPeer(peer);
+          else removeRoom(replacement.room.id);
+        }
         rooms.set(id,{id,name,coverId:coverId(selectedCover,id),public:isPublic,publicKey,writeHash:hash(writeToken),listenHash:hash(listenToken),created:time,expires,started:false,emptySince:null,host:null,ownerAccountId:identity?.userId,banned:new Set(),chat:new RoomChat(now,files)});
         if(requestKey)creationRequests.set(requestKey,{digest,response,until:time+300000});
         json(res,201,response);return;
