@@ -52,7 +52,8 @@ html:not(.embedded) .layout{grid-template-columns:60px minmax(0,1fr) minmax(262p
 .emojiMenu button:hover,.emojiMenu button:focus-visible{background:#334755}
 .chatFileActions{display:flex;gap:5px;margin:5px 0}
 .chatFileActions button{min-height:30px;padding:4px 10px;border-radius:6px;background:#243b49;color:#a9e2e8;font-size:12px}
-.chatImage{display:block;max-width:100%;max-height:180px;object-fit:contain;border-radius:7px;margin-top:6px}
+.chatImage{display:block;max-width:100%;max-height:180px;object-fit:contain;border-radius:7px;margin:6px 0}
+.chatPreviewStatus{display:block;margin:3px 0}
 .embedded .roomTop .brand,.embedded .roomTop .localToolbar,.embedded #openMusic,.embedded .roomIdentity{display:none}
 .embedded .roomTop{display:none}
 .embedded #members{grid-template-columns:repeat(auto-fill,minmax(144px,188px));justify-content:start}

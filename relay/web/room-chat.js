@@ -16,6 +16,14 @@ export class RoomChatPanel {
     this.emojiMenu = form.querySelector('[data-chat-emoji]');
     this.emojiButton = form.querySelector('[data-emoji-button]');
     this.previews = new Map();
+    this.activePreviews = 0;
+    this.previewObserver = new IntersectionObserver(changes=>{
+      for(const change of changes){
+        const preview=this.previews.get(Number(change.target.dataset.previewSequence));
+        if(preview?.container===change.target)preview.nearby=change.isIntersecting;
+      }
+      this.loadNearbyPreviews();
+    },{root:list,rootMargin:'96px 0px'});
     this.context = new AbortController();
     this.messages = new Map();
     this.incoming = Promise.resolve();
@@ -58,6 +66,8 @@ export class RoomChatPanel {
     this.state.textContent = this.supported ? '' : '当前服务未启用房间消息';
     this.controls();
     if (this.supported) this.sync();
+    for(const preview of this.previews.values())if(!preview.retry.hidden)this.observePreview(preview);
+    this.loadNearbyPreviews();
   }
 
   connectionLost(message) {
@@ -73,8 +83,7 @@ export class RoomChatPanel {
     this.transfer?.abort();
     this.selectedFile=null;
     this.transfer=null;
-    for(const url of this.previews.values())URL.revokeObjectURL(url);
-    this.previews.clear();
+    for(const key of this.previews.keys())this.removePreview(key);
     clearTimeout(this.pending?.timer);
     this.pending = null;
     this.supported = false;
@@ -130,14 +139,15 @@ export class RoomChatPanel {
       if(!selected.uploaded){
         this.state.textContent='正在加密 '+displayName(file.name);
         const plain=await file.arrayBuffer();
-        const image=!!previewType(plain);
+        const type=previewType(plain);
         const sealed=await this.cipher.encryptAttachment(id,plain);
         if(this.selectedFile!==selected||controller.signal.aborted)return;
         await uploadAttachment(this.cipher.room,id,sealed,controller.signal,percent=>{
           if(this.selectedFile===selected)this.state.textContent=percent===100?'服务器正在接收附件…':'上传 '+percent+'%';
         });
         if(this.selectedFile!==selected)return;
-        selected.metadata=JSON.stringify({name:displayName(file.name),size:file.size,image});
+        selected.metadata=JSON.stringify({name:displayName(file.name),size:file.size,image:!!type});
+        if(type)selected.imageSource=file.slice(0,file.size,type);
         selected.uploaded=true;
       }
       if(this.pending?.attachmentId!==id)this.pending={id,text:selected.metadata,attachmentId:id};
@@ -207,7 +217,12 @@ export class RoomChatPanel {
           if(revision!==this.revision)return;
           const attachment=entry.attachmentId?readAttachmentMetadata(text):null;
           if (!attachment&&(!text.trim()||[...text].length>500)) continue;
-          if (!this.messages.has(entry.sequence)){this.messages.set(entry.sequence,{...entry,text,attachment});changed=true;}
+          if (!this.messages.has(entry.sequence)){
+            const imageSource=attachment?.image&&entry.memberId===this.memberId&&this.selectedFile?.id===entry.attachmentId
+              ?this.selectedFile.imageSource:null;
+            this.messages.set(entry.sequence,{...entry,text,attachment,imageSource});
+            changed=true;
+          }
           if (entry.id === this.pending?.id && text === this.pending.text) {
             clearTimeout(this.pending.timer);
             if(this.pending.attachmentId){if(this.selectedFile?.id===this.pending.attachmentId)this.selectedFile=null;}
@@ -226,8 +241,7 @@ export class RoomChatPanel {
     const sorted=[...this.messages.keys()].sort((a,b)=>a-b);
     for(const key of sorted.slice(0,-100)){
       this.messages.delete(key);
-      const preview=this.previews.get(key);
-      if(preview){URL.revokeObjectURL(preview);this.previews.delete(key);}
+      this.removePreview(key);
     }
     const keepBottom=this.list.scrollHeight-this.list.scrollTop-this.list.clientHeight<48;
     const rendered=new Set([...this.list.children].map(row=>Number(row.dataset.sequence)));
@@ -251,38 +265,105 @@ export class RoomChatPanel {
 
   renderAttachment(container,entry){
     const label=document.createElement('span'),actions=document.createElement('span'),notice=document.createElement('small');
-    const preview=document.createElement('button'),download=document.createElement('button');
+    const download=document.createElement('button');
     label.textContent=entry.attachment.name+' · '+formatBytes(entry.attachment.size);
     actions.className='chatFileActions';
-    preview.type=download.type='button';preview.textContent='预览';download.textContent='下载';
-    preview.hidden=!entry.attachment.image;
-    actions.append(preview,download);container.append(label,actions,notice);
-    const open=async view=>{
-      preview.disabled=download.disabled=true;
+    download.type='button';download.textContent='下载';
+    actions.append(download);
+    if(entry.attachment.image){
+      const image=document.createElement('img'),status=document.createElement('small'),retry=document.createElement('button');
+      image.className='chatImage';image.alt=entry.attachment.name;image.decoding='async';image.hidden=true;
+      status.className='chatPreviewStatus small';status.textContent='正在加载图片…';
+      retry.type='button';retry.textContent='重新加载图片';retry.hidden=true;
+      retry.onclick=()=>this.observePreview(preview);
+      container.dataset.previewSequence=String(entry.sequence);
+      const preview={entry,container,image,status,retry,download};
+      this.previews.set(entry.sequence,preview);
+      actions.prepend(retry);
+      container.append(image,status);
+      this.observePreview(preview);
+    }
+    container.append(label,actions,notice);
+    download.onclick=async()=>{
+      download.disabled=true;
       notice.textContent='正在取回附件…';
       const signal=this.context.signal;
       try{
-        const data=await fetchAttachment(this.cipher,entry.attachmentId,entry.attachment.size,signal);
-        if(signal.aborted||!container.isConnected)return;
-        const type=view?previewType(data):'application/octet-stream';
-        if(!type)throw Error('这张图片无法预览，可以下载原文件');
-        const url=URL.createObjectURL(new Blob([data],{type}));
-        if(view){
-          const old=this.previews.get(entry.sequence);if(old)URL.revokeObjectURL(old);
-          this.previews.set(entry.sequence,url);
-          let image=container.querySelector('img');
-          if(!image){image=document.createElement('img');image.className='chatImage';image.alt=entry.attachment.name;container.append(image);}
-          image.src=url;
-        }else{
-          const link=document.createElement('a'); link.href=url;link.download=entry.attachment.name;link.click();
+        let url=this.previews.get(entry.sequence)?.url;
+        if(!url){
+          const data=await fetchAttachment(this.cipher,entry.attachmentId,entry.attachment.size,signal);
+          if(signal.aborted||!container.isConnected)return;
+          url=URL.createObjectURL(new Blob([data],{type:'application/octet-stream'}));
           setTimeout(()=>URL.revokeObjectURL(url),30000);
         }
+        const link=document.createElement('a');link.href=url;link.download=entry.attachment.name;link.click();
         notice.textContent='';
       }catch(error){if(!signal.aborted)notice.textContent=error.message;}
-      finally{ preview.disabled=download.disabled=false;}
+      finally{download.disabled=false;this.loadNearbyPreviews();}
     };
-    preview.onclick=()=>void open(true);
-    download.onclick=()=>void open(false);
+  }
+
+  observePreview(preview){
+    preview.started=false;
+    preview.nearby=false;
+    preview.retry.hidden=true;
+    preview.status.textContent='正在加载图片…';
+    this.previewObserver.observe(preview.container);
+  }
+
+  loadNearbyPreviews(){
+    if(!this.socket)return;
+    for(const preview of this.previews.values()){
+      if(this.activePreviews>=2)break;
+      if(!preview.nearby||preview.started||preview.download.disabled||!preview.container.isConnected)continue;
+      preview.started=true;
+      this.previewObserver.unobserve(preview.container);
+      this.activePreviews++;
+      void this.loadPreview(preview).finally(()=>{this.activePreviews--;this.loadNearbyPreviews();});
+    }
+  }
+
+  async loadPreview(preview){
+    const {entry,image,container,status,retry,download}=preview;
+    const controller=new AbortController();
+    preview.controller=controller;
+    const {signal}=controller;
+    download.disabled=true;
+    try{
+      let source=entry.imageSource;
+      if(!source){
+        const data=await fetchAttachment(this.cipher,entry.attachmentId,entry.attachment.size,signal);
+        const type=previewType(data);
+        if(!type)throw Error('图片格式无法显示');
+        source=new Blob([data],{type});
+      }
+      if(signal.aborted||!container.isConnected)return;
+      preview.url=URL.createObjectURL(source);
+      image.src=preview.url;
+      await image.decode();
+      if(signal.aborted||!container.isConnected)return;
+      const keepBottom=this.list.scrollHeight-this.list.scrollTop-this.list.clientHeight<48;
+      image.hidden=false;
+      status.hidden=true;
+      if(keepBottom)this.list.scrollTop=this.list.scrollHeight;
+    }catch{
+      if(preview.url){URL.revokeObjectURL(preview.url);preview.url=null;image.removeAttribute('src');}
+      if(!signal.aborted&&container.isConnected){
+        entry.imageSource=null;
+        status.textContent='图片加载失败，可以下载原文件';
+        retry.hidden=false;
+      }
+    }finally{preview.controller=null;download.disabled=false;}
+  }
+
+  removePreview(sequence){
+    const preview=this.previews.get(sequence);
+    if(!preview)return;
+    this.previews.delete(sequence);
+    this.previewObserver.unobserve(preview.container);
+    preview.controller?.abort();
+    preview.image.removeAttribute('src');
+    if(preview.url){URL.revokeObjectURL(preview.url);preview.url=null;}
   }
 }
 
