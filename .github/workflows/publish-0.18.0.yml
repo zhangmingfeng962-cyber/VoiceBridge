@@ -3,7 +3,7 @@ name: Publish approved VoiceBridge 0.18.0
 on:
   push:
     branches: [voicebridge-0.18.0-release]
-    paths: ['deployment/reviewed-0.18.0/payload.json']
+    paths: ['deployment/reviewed-0.18.0/payload.json', 'scripts/Apply-Reviewed0180.py', '.github/workflows/publish-0.18.0.yml']
 
 permissions:
   actions: read

@@ -46,8 +46,24 @@ with tarfile.open(fileobj=io.BytesIO(overlay), mode="r:gz") as archive:
 actual = {path.relative_to(payload).as_posix(): path for path in payload.rglob("*") if path.is_file()}
 if set(actual) != set(manifest["files"]):
     raise SystemExit("The Windows runtime file list differs from the reviewed release")
+def matches(data, expected):
+    return len(data) == expected["bytes"] and digest(data) == expected["sha256"]
+
+
+different = []
 for name, file in actual.items():
     expected = manifest["files"][name]
-    if file.stat().st_size != expected["bytes"] or digest(file.read_bytes()) != expected["sha256"]:
-        raise SystemExit(f"The reviewed Windows file differs: {name}")
+    data = file.read_bytes()
+    if matches(data, expected):
+        continue
+    # Git checkout may convert line endings in bundled license texts.
+    if name.startswith("licenses/") and name.endswith(".txt"):
+        lf = data.replace(b"\r\n", b"\n")
+        restored = next((item for item in (lf, lf.replace(b"\n", b"\r\n")) if matches(item, expected)), None)
+        if restored is not None:
+            file.write_bytes(restored)
+            continue
+    different.append(name)
+if different:
+    raise SystemExit("The reviewed Windows files differ: " + ", ".join(sorted(different)))
 print(f"Verified the exact {len(actual)} Windows application files")
